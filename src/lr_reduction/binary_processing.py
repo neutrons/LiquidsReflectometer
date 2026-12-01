@@ -202,7 +202,9 @@ def get_log_values(fname):
 
     # TODO: Test these!!
     try:
-        atten_menu = np.array(f['entry/DASlogs/BL4B:Actuator:Menu/value'][0])
+        # NB: using the alias for the actuator 'menu' value that arrived 2026-03
+        # a recent logic fix to have the menu track the actual position in 2026-10 (same alias)
+        atten_menu = np.array(f['entry/DASlogs/actuator/value'][0])
         atten_lookup = {0: [0,0,0,0],
                         1: [1,0,0,0],
                         2: [0,1,0,0],
@@ -223,6 +225,8 @@ def get_log_values(fname):
         log_values['Atten'] = np.array(atten_lookup.get(float(atten_menu)))
 
     except:
+        # NB: *choosing* to leave the "inverted" actuators PVs since they are present
+        # since 2024-07 while the fixed actuators and aliases only arrived 2026-03
         Att1 = np.array(f['entry/DASlogs/BL4B:Actuator:50MRb/average_value'][0])
         Att2 = np.array(f['entry/DASlogs/BL4B:Actuator:100MRb/average_value'][0])
         Att3 = np.array(f['entry/DASlogs/BL4B:Actuator:200MRb/average_value'][0])

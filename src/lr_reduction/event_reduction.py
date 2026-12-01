@@ -23,6 +23,7 @@ PLANCK_CONSTANT = 6.626e-34  # m^2 kg s^-1
 NEUTRON_MASS = 1.675e-27  # kg
 
 # Attenuators: PV name and thickness in cm
+# NB: These are "inverted" values (0=inserted, 1=removed)
 CD_ATTENUATORS = [
     ["BL4B:Actuator:50MRb", 0.0058],
     ["BL4B:Actuator:100MRb", 0.0122],
