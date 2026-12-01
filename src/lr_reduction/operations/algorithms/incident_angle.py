@@ -130,7 +130,7 @@ class CalculateIncidentAngle(PythonAlgorithm):
         # Instrument geometry, misc.
         instrument = input_workspace.getInstrument()
         pixel_width = instrument.getNumberParameter("pixel-width")[0] / 1000.0  # mm -> m
-        sample_det_distance = instrument.getNumberParameter("sample-det-distance")[0]
+        sample_det_distance = instrument.getNumberParameter("sample-det-distance")[0]  # m
         theta_offset = self.getProperty("ThetaOffset").value
 
         ### Calculations and outputs
