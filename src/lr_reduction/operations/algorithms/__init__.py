@@ -8,6 +8,7 @@ from lr_reduction.operations.algorithms import (
     calculate_dead_time_correction,  # noqa: F401
     cd_attenuation_correction,  # noqa: F401
     convert_tof_to_wavelength,  # noqa: F401
+    fit_beam_peak,  # noqa: F401
     merge_direct_beam_segments,  # noqa: F401
     roi_extraction,  # noqa: F401
     slit_scan_correction,  # noqa: F401
