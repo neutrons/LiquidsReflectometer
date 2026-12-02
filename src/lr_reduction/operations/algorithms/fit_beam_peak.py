@@ -9,7 +9,6 @@ library, so this module also registers it, as `SuperGaussian`.
 
 import numpy as np
 from mantid.api import (
-    AlgorithmFactory,
     CompositeFunction,
     FunctionFactory,
     IEventWorkspace,
@@ -19,9 +18,10 @@ from mantid.api import (
     PythonAlgorithm,
 )
 from mantid.kernel import Direction, StringListValidator
-from mantid.simpleapi import logger
+from mantid.simpleapi import CreateWorkspace, Fit, Integration, logger
 
 from lr_reduction.operations.algorithms.roi_extraction import detector_shape
+from lr_reduction.utils.registration import register
 
 #: Mantid peak function for each `PeakFunction` choice.
 PEAK_FUNCTIONS = {"supergauss": "SuperGaussian", "gauss": "Gaussian"}
@@ -86,9 +86,10 @@ def starting_function(y_pixels, counts, peak_function, background_function):
 
     The peak starts at the profile's maximum, centred on its count-weighted mean with its standard
     deviation as width, and the background at zero. The super-Gaussian holds ``Height`` within a
-    factor of 10 of its start; the Gaussian is unconstrained.
+    factor of 10 of its start.
 
-    One departure: the prototype starts ``Exponent`` at its lower bound, 2, which is safe with the hard
+    Two departures. ``PeakCentre`` is held inside the window, as the design asks; the prototype
+    leaves it free. And the prototype starts ``Exponent`` at its lower bound, 2, which is safe with the hard
     bounds of ``curve_fit``. Mantid's bounds are only penalties, and from 2 the minimizer can cross
     below the bound into a false minimum (a synthetic Exponent-4 peak then fitted Exponent 2), so the
     fit starts inside the range, at 3.
@@ -99,8 +100,11 @@ def starting_function(y_pixels, counts, peak_function, background_function):
     sigma = max(np.sqrt(np.average((y_pixels - mean) ** 2, weights=counts)), 0.5)
 
     peak = f"name={PEAK_FUNCTIONS[peak_function]},Height={height},PeakCentre={mean},Sigma={sigma}"
+    constraints = f"{y_pixels[0]}<PeakCentre<{y_pixels[-1]}"
     if peak_function == "supergauss":
-        peak += f",Exponent=3,constraints=({height / 10}<Height<{height * 10})"
+        peak += ",Exponent=3"
+        constraints += f",{height / 10}<Height<{height * 10}"
+    peak += f",constraints=({constraints})"
 
     background = BACKGROUND_FUNCTIONS[background_function]
     if background == "LinearBackground":
@@ -190,13 +194,8 @@ class FitBeamPeak(PythonAlgorithm):
             raise RuntimeError("no events in InputWorkspace")
 
         # Transient histogram: one bin per pixel over the whole X range; the input is untouched.
-        integration = self.createChildAlgorithm("Integration")
-        integration.setProperty("InputWorkspace", input_ws)
-        # Without an explicit range, Integration drops some events of an event workspace (Mantid 6.16).
-        integration.setProperty("RangeLower", -1e300)
-        integration.setProperty("RangeUpper", 1e300)
-        integration.execute()
-        integrated = integration.getProperty("OutputWorkspace").value
+        # Without an explicit range, Integration drops some events of an event workspace (Mantid 6.16 and 7.0).
+        integrated = Integration(InputWorkspace=input_ws, RangeLower=-1e300, RangeUpper=1e300, StoreInADS=False)
 
         y_pixels, counts, errors = y_profile(
             detector_ids, integrated.extractY()[:, 0], integrated.extractE()[:, 0], n_y
@@ -204,13 +203,7 @@ class FitBeamPeak(PythonAlgorithm):
         if not np.any(counts):
             raise RuntimeError(f"no counts in the {y_pixels.size} y pixels of InputWorkspace")
 
-        create = self.createChildAlgorithm("CreateWorkspace")
-        create.setProperty("DataX", y_pixels)
-        create.setProperty("DataY", counts)
-        create.setProperty("DataE", errors)
-        create.setProperty("UnitX", "Empty")
-        create.execute()
-        profile = create.getProperty("OutputWorkspace").value
+        profile = CreateWorkspace(DataX=y_pixels, DataY=counts, DataE=errors, UnitX="Empty", StoreInADS=False)
 
         start = starting_function(y_pixels, counts, peak, background)
         fit, function, peak_function = self._fit(start, profile, start)
@@ -225,13 +218,22 @@ class FitBeamPeak(PythonAlgorithm):
                 peak_function.fixParameter("Exponent")
                 fit, function, peak_function = self._fit(function, profile, start)
         centre = peak_function.getParameterValue("PeakCentre")
+        centre_error = peak_function.getError("PeakCentre")
+        sigma = peak_function.getParameterValue("Sigma")
+        # A converged status does not make a valid fit, and the constraints are only penalties.
+        if not y_pixels[0] <= centre <= y_pixels[-1] or not np.isfinite(centre_error) or not sigma > 0:
+            raise RuntimeError(
+                f"The beam-peak fit is invalid: PeakCentre {centre} ± {centre_error} (window "
+                f"[{y_pixels[0]}, {y_pixels[-1]}]), Sigma {sigma}. Fitted function: {function}. "
+                f"Starting function: {start}"
+            )
         self.setProperty("PeakCentre", centre)
-        self.setProperty("PeakCentreError", peak_function.getError("PeakCentre"))
-        self.setProperty("PeakWidth", peak_function.getParameterValue("Sigma"))
-        self.setProperty("ChiSquaredOverDoF", fit.getProperty("OutputChi2overDoF").value)
+        self.setProperty("PeakCentreError", centre_error)
+        self.setProperty("PeakWidth", sigma)
+        self.setProperty("ChiSquaredOverDoF", fit.OutputChi2overDoF)
         self.setProperty("Function", str(function))
         if not self.getProperty("OutputWorkspace").isDefault:
-            self.setProperty("OutputWorkspace", fit.getProperty("OutputWorkspace").value)
+            self.setProperty("OutputWorkspace", fit.OutputWorkspace)
 
         if peak == "supergauss":
             exponent = peak_function.getParameterValue("Exponent")
@@ -244,19 +246,20 @@ class FitBeamPeak(PythonAlgorithm):
             )
         logger.information(f"FitBeamPeak: centre {centre}, function {function}")
 
-    def _fit(self, function, profile, start):
-        """Run Fit on the profile; return the algorithm, the fitted function and its peak component."""
-        fit = self.createChildAlgorithm("Fit")
-        fit.setProperty("Function", function)
-        fit.setProperty("InputWorkspace", profile)
-        fit.setProperty("Minimizer", "Levenberg-Marquardt")
-        fit.setProperty("CreateOutput", True)
-        fit.setProperty("Output", "beam_peak_fit")
-        fit.execute()
-        status = fit.getProperty("OutputStatus").value
-        if status not in CONVERGED:
-            raise RuntimeError(f"The beam-peak fit failed: {status}. Starting function: {start}")
-        fitted = fit.getProperty("Function").value
+    @staticmethod
+    def _fit(function, profile, start):
+        """Run Fit on the profile; return its outputs, the fitted function and its peak component."""
+        fit = Fit(
+            Function=function,
+            InputWorkspace=profile,
+            Minimizer="Levenberg-Marquardt",
+            CreateOutput=True,
+            Output="beam_peak_fit",
+            StoreInADS=False,
+        )
+        if fit.OutputStatus not in CONVERGED:
+            raise RuntimeError(f"The beam-peak fit failed: {fit.OutputStatus}. Starting function: {start}")
+        fitted = fit.Function.fun  # simpleapi wraps the IFunction in a mantid.fitfunctions wrapper
         return fit, fitted, fitted.getFunction(0) if isinstance(fitted, CompositeFunction) else fitted
 
     @staticmethod
@@ -268,5 +271,5 @@ class FitBeamPeak(PythonAlgorithm):
         return np.array([spectrum_ids[0] for spectrum_ids in ids])
 
 
-AlgorithmFactory.subscribe(FitBeamPeak)
+register(FitBeamPeak)
 FunctionFactory.subscribe(SuperGaussian)

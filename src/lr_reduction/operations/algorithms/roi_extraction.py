@@ -2,7 +2,7 @@
 Detector region-of-interest extraction for the BL4B area detector.
 """
 
-from mantid.api import AlgorithmFactory, IEventWorkspaceProperty, PythonAlgorithm
+from mantid.api import IEventWorkspaceProperty, PythonAlgorithm
 from mantid.kernel import (
     CompositeValidator,
     Direction,
@@ -11,7 +11,8 @@ from mantid.kernel import (
     IntArrayOrderedPairsValidator,
     IntArrayProperty,
 )
-from mantid.simpleapi import logger
+
+from lr_reduction.utils.registration import register
 
 
 def detector_shape(workspace):
@@ -106,7 +107,7 @@ class ExtractDetectorROI(PythonAlgorithm):
         # Get the detector shape and compute the workspace indices of the ROI pixels
         _, n_y = detector_shape(input_workspace)
         indices = roi_workspace_indices(x_range, y_range, n_y)
-        logger.information(f"Extracting a ROI of {len(indices)} pixels: x {list(x_range)}, y {list(y_range)}")
+        self.log().information(f"Extracting a ROI of {len(indices)} pixels: x {x_range.tolist()}, y {y_range.tolist()}")
 
         # Run ExtractSpectra as a child algorithm to keep only the spectra of the pixels in the ROI
         extract = self.createChildAlgorithm("ExtractSpectra")
@@ -116,4 +117,4 @@ class ExtractDetectorROI(PythonAlgorithm):
         self.setProperty("OutputWorkspace", extract.getProperty("OutputWorkspace").value)
 
 
-AlgorithmFactory.subscribe(ExtractDetectorROI)
+register(ExtractDetectorROI)

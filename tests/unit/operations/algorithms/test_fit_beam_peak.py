@@ -19,8 +19,8 @@ from mantid.simpleapi import (
     SetInstrumentParameter,
     mtd,
 )
+from scipy.optimize import curve_fit
 
-from lr_reduction.legacy.peak_finding import fit_signal_flat_bck
 from lr_reduction.operations.algorithms.fit_beam_peak import CONVERGED, FitBeamPeak, SuperGaussian, y_profile
 
 # A non-square detector, so that swapping x and y in the pixel rule cannot go unnoticed.
@@ -179,7 +179,7 @@ def test_profile_counts_every_event(make_detector):
 
     run_algorithm(input_workspace, output_workspace=PROFILE_WORKSPACE)
 
-    assert mtd[PROFILE_WORKSPACE].readY(0).sum() == mtd[input_workspace].getNumberEvents()
+    assert mtd[PROFILE_WORKSPACE].y(0).sum() == mtd[input_workspace].getNumberEvents()
 
 
 @pytest.mark.parametrize(
@@ -225,7 +225,7 @@ def test_function_string_reproduces_the_fitted_profile(make_detector):
     assert [profile.getAxis(1).label(index) for index in range(3)] == ["Data", "Calc", "Diff"]
     function = FunctionFactory.createInitialized(algorithm.getProperty("Function").value)
     # The function string carries six significant digits.
-    np.testing.assert_allclose(FunctionWrapper(function)(profile.readX(1)), profile.readY(1), atol=1e-3 * HEIGHT)
+    np.testing.assert_allclose(FunctionWrapper(function)(profile.x(1)), profile.y(1), atol=1e-3 * HEIGHT)
 
 
 def test_empty_y_pixel_has_unit_error(make_detector):
@@ -235,9 +235,9 @@ def test_empty_y_pixel_has_unit_error(make_detector):
     )
 
     data = mtd[PROFILE_WORKSPACE]
-    index = list(data.readX(0)).index(5.0)
-    assert data.readY(0)[index] == 0.0
-    assert data.readE(0)[index] == 1.0
+    index = list(data.x(0)).index(5.0)
+    assert data.y(0)[index] == 0.0
+    assert data.e(0)[index] == 1.0
 
 
 def test_centroid_does_not_depend_on_the_weight_scale(make_detector):
@@ -313,10 +313,20 @@ def test_all_zero_profile(make_detector):
         InputWorkspace=make_detector(), Params=[0.0, 1000.0, 1000.0], PreserveEvents=False, StoreInADS=False
     )
     for index in range(histogram.getNumberHistograms()):
-        histogram.dataY(index)[:] = 0.0
+        histogram.mutableY(index)[:] = 0.0
 
     with pytest.raises(RuntimeError, match="no counts in the 40 y pixels of InputWorkspace"):
         run_algorithm(histogram)
+
+
+def test_fit_with_negative_width_fails(make_detector):
+    """A weak peak on a strong background: the Gaussian fit converges with a negative Sigma."""
+
+    def weak_peak(y):
+        return 20.0 * np.exp(-(((y - CENTRE) / SIGMA) ** 2) / 2) + 300.0
+
+    with pytest.raises(RuntimeError, match="The beam-peak fit is invalid"):
+        run_algorithm(make_detector(profile=weak_peak), "gauss", "linear")
 
 
 @pytest.mark.parametrize(
@@ -343,7 +353,7 @@ REFERENCE_RUNS = {
 @pytest.mark.datarepo
 @pytest.mark.parametrize("run_number", list(REFERENCE_RUNS), ids=["reflected", "direct_beam"])
 def test_measured_run(nexus_dir, run_number):
-    """Centroid inside the template's peak range and within a pixel of the legacy Gaussian fit."""
+    """Centroid inside the template's peak range and equal to an independent SciPy fit of the same model."""
     (peak_low, peak_high), (background_low, background_high), low_res = REFERENCE_RUNS[run_number]
     name = f"fit_beam_peak_{run_number}"
     LoadEventNexus(Filename=os.path.join(nexus_dir, f"REF_L_{run_number}.nxs.h5"), OutputWorkspace=name)
@@ -363,6 +373,23 @@ def test_measured_run(nexus_dir, run_number):
 
     assert peak_low <= centre(algorithm) <= peak_high
     data = mtd[PROFILE_WORKSPACE]
-    x, y = np.array(data.readX(0)), np.array(data.readY(0))
-    legacy_centre, _, _ = fit_signal_flat_bck(x, y, x_min=0, x_max=x.size, center=x[np.argmax(y)])
-    assert centre(algorithm) == pytest.approx(legacy_centre.value, abs=1.0)
+    assert centre(algorithm) == pytest.approx(scipy_centre(data.x(0), data.y(0), data.e(0)), abs=0.01)
+
+
+def scipy_centre(y_pixels, counts, errors):
+    """Gold value: a weighted super-Gaussian plus linear-background fit with hard Exponent bounds."""
+
+    def model(y, height, centre, sigma, exponent, slope, intercept):
+        return height * np.exp(-(np.abs((y - centre) / sigma) ** exponent)) + slope * y + intercept
+
+    mean = np.average(y_pixels, weights=counts)
+    width = np.sqrt(np.average((y_pixels - mean) ** 2, weights=counts))
+    parameters, _ = curve_fit(
+        model,
+        y_pixels,
+        counts,
+        p0=[counts.max(), mean, width, 3.0, 0.0, 0.0],
+        sigma=errors,
+        bounds=([0, y_pixels[0], 1e-6, 2.0, -np.inf, -np.inf], [np.inf, y_pixels[-1], np.inf, 10.0, np.inf, np.inf]),
+    )
+    return parameters[1]

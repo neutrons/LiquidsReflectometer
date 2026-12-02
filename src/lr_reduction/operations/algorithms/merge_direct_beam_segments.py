@@ -14,7 +14,7 @@ from collections.abc import Sequence
 
 import numpy as np
 from mantid.api import (
-    AlgorithmFactory,
+    ADSValidator,
     AnalysisDataService,
     EventType,
     IEventWorkspace,
@@ -36,6 +36,8 @@ from mantid.simpleapi import (
     logger,
 )
 from numpy.typing import ArrayLike
+
+from lr_reduction.utils.registration import register
 
 
 def coverage_gaps(bands: Sequence[tuple[float, float]]) -> list[tuple[float, float, int, int]]:
@@ -162,7 +164,7 @@ class MergeDirectBeamSegments(PythonAlgorithm):
 
     def PyInit(self) -> None:  # noqa: N802
         self.declareProperty(
-            StringArrayProperty("InputWorkspaces", direction=Direction.Input),
+            StringArrayProperty("InputWorkspaces", direction=Direction.Input, validator=ADSValidator(True, False)),
             "Corrected direct-beam event workspaces in wavelength, one per segment; not modified",
         )
         self.declareProperty(
@@ -187,16 +189,10 @@ class MergeDirectBeamSegments(PythonAlgorithm):
             self.declareProperty(FloatArrayProperty(name, [], direction=Direction.Output), doc)
 
     def validateInputs(self) -> dict[str, str]:  # noqa: N802
-        names = self.getProperty("InputWorkspaces").value
-        if len(names) == 0:
-            return {"InputWorkspaces": "At least one segment is required"}
-
+        # ADSValidator has already required at least one name, each of an existing workspace.
         issues = []
         reference = None
-        for name in names:
-            if not AnalysisDataService.doesExist(name):
-                issues.append(f"{name}: no such workspace")
-                continue
+        for name in self.getProperty("InputWorkspaces").value:
             ws = AnalysisDataService.retrieve(name)
             if not isinstance(ws, IEventWorkspace):
                 issues.append(f"{name}: not an event workspace")
@@ -321,4 +317,4 @@ class MergeDirectBeamSegments(PythonAlgorithm):
                     DeleteWorkspace(Workspace=name, EnableLogging=False)
 
 
-AlgorithmFactory.subscribe(MergeDirectBeamSegments)
+register(MergeDirectBeamSegments)

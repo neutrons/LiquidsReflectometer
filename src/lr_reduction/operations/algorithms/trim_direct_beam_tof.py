@@ -12,7 +12,12 @@ The events are cropped once, to ``[max(chopper_cut, dead_time_cut), intensity_cu
 """
 
 import numpy as np
-from mantid.api import AlgorithmFactory, IEventWorkspaceProperty, MatrixWorkspaceProperty, PythonAlgorithm
+from mantid.api import (
+    IEventWorkspaceProperty,
+    MatrixWorkspaceProperty,
+    PythonAlgorithm,
+    WorkspaceUnitValidator,
+)
 from mantid.kernel import (
     CompositeValidator,
     Direction,
@@ -22,9 +27,10 @@ from mantid.kernel import (
     FloatMandatoryValidator,
     Property,
 )
-from mantid.simpleapi import CropWorkspace, Rebin, SumSpectra, logger
+from mantid.simpleapi import CropWorkspace, Rebin, SumSpectra
 
 from lr_reduction.operations.algorithms.apply_dead_time_correction import dead_time_curve_issues
+from lr_reduction.utils.registration import register
 from lr_reduction.utils.sample_logs import SampleLogs
 
 #: Sample log holding the chopper-2 phase, averaged over the run for the frame-overlap cut.
@@ -109,11 +115,11 @@ class TrimDirectBeamTof(PythonAlgorithm):
 
     def PyInit(self):  # noqa: N802
         self.declareProperty(
-            IEventWorkspaceProperty("InputWorkspace", "", Direction.Input),
+            IEventWorkspaceProperty("InputWorkspace", "", Direction.Input, WorkspaceUnitValidator("TOF")),
             "ROI-extracted, dead-time-corrected direct-beam event workspace in TOF",
         )
         self.declareProperty(
-            MatrixWorkspaceProperty("DeadTimeCorrectionWorkspace", "", Direction.Input),
+            MatrixWorkspaceProperty("DeadTimeCorrectionWorkspace", "", Direction.Input, WorkspaceUnitValidator("TOF")),
             "Single-spectrum DTC(TOF) curve from SingleReadoutDeadTimeCorrection, computed from the full detector "
             "with UseDeadTimeThreshold=False",
         )
@@ -161,9 +167,7 @@ class TrimDirectBeamTof(PythonAlgorithm):
 
         input_issues = []
         tof_range = None
-        if input_ws.getAxis(0).getUnit().unitID() != "TOF":
-            input_issues.append("the X axis must be in TOF")
-        elif input_ws.getNumberEvents() == 0:
+        if input_ws.getNumberEvents() == 0:
             input_issues.append("it contains no events")
         else:
             tof_range = (input_ws.getTofMin(), input_ws.getTofMax())
@@ -178,14 +182,14 @@ class TrimDirectBeamTof(PythonAlgorithm):
 
         curve_issues = dead_time_curve_issues(curve_ws, tof_range)
         # A genuine factor is at least 1; the clamp zeroes over-threshold bins, which hides them from the cut.
-        if curve_ws.getNumberHistograms() == 1 and np.any(curve_ws.readY(0) < 1):
+        if curve_ws.getNumberHistograms() == 1 and np.any(curve_ws.y(0) < 1):
             curve_issues.append(
                 "it contains factors below 1, as a curve clamped by SingleReadoutDeadTimeCorrection does; "
                 "compute it with UseDeadTimeThreshold=False"
             )
         if curve_issues:
-            issues["DeadTimeCorrectionWorkspace"] = (
-                f"Run {run}: invalid dead time correction curve: " + "; ".join(curve_issues)
+            issues["DeadTimeCorrectionWorkspace"] = f"Run {run}: invalid dead time correction curve: " + "; ".join(
+                curve_issues
             )
 
         return issues
@@ -207,7 +211,7 @@ class TrimDirectBeamTof(PythonAlgorithm):
         t_chop = chopper_cut(
             phase, self.getProperty("ChopperCutCoefficients").value, self.getProperty("ChopperCutOffset").value
         )
-        t_dtc = dead_time_cut(curve_ws.readX(0), curve_ws.readY(0), self.getProperty("DeadTimeThreshold").value)
+        t_dtc = dead_time_cut(curve_ws.x(0), curve_ws.y(0), self.getProperty("DeadTimeThreshold").value)
         t_floor = self._intensity_cut(input_ws, run)
 
         tof_min = t_chop if t_dtc is None else max(t_chop, t_dtc)
@@ -226,7 +230,7 @@ class TrimDirectBeamTof(PythonAlgorithm):
         self.setProperty("ChopperCut", t_chop)
         self.setProperty("DeadTimeCut", 0.0 if t_dtc is None else t_dtc)
         self.setProperty("IntensityCut", t_floor)
-        logger.notice(f"Trimmed run {run} to TOF [{tof_min}, {tof_max}) µs ({bounds})")
+        self.log().notice(f"Trimmed run {run} to TOF [{tof_min}, {tof_max}) µs ({bounds})")
 
     def _intensity_cut(self, input_ws, run):
         """Judge the intensity floor on a transient histogram of the summed events."""
@@ -241,11 +245,11 @@ class TrimDirectBeamTof(PythonAlgorithm):
             PreserveEvents=False,
             StoreInADS=False,
         )
-        cut = intensity_cut(histogram.readX(0), histogram.readY(0), threshold)
+        cut = intensity_cut(histogram.x(0), histogram.y(0), threshold)
         if cut is None:
             raise RuntimeError(
                 f"Run {run}: intensity floor: no {step} µs bin reaches IntensityThreshold={threshold} "
-                f"(histogram maximum {histogram.readY(0).max()})"
+                f"(histogram maximum {histogram.y(0).max()})"
             )
         return cut
 
@@ -270,4 +274,4 @@ class TrimDirectBeamTof(PythonAlgorithm):
         )
 
 
-AlgorithmFactory.subscribe(TrimDirectBeamTof)
+register(TrimDirectBeamTof)

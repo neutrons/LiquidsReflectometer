@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 
 from mantid import __version__ as mantid_version
@@ -5,13 +6,12 @@ from orsopy.fileio import Software
 
 from lr_reduction import __version__ as lr_reduction_version
 from lr_reduction.models.config import ReductionConfig
-from lr_reduction.models.results import ReductionResult, ReflectivityCurve
+from lr_reduction.models.results import CompositeDirectBeam, ReductionResult, ReflectivityCurve
 from lr_reduction.models.run_data import RunData
 from lr_reduction.operations.interfaces import OperationInterface
-from lr_reduction.types import ID, CompositeDirectBeam
-from lr_reduction.utils import get_logger
+from lr_reduction.types import ID
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 _LR_REDUCTION_SOFTWARE = Software(name="lr_reduction", version=lr_reduction_version)
 _MANTID_SOFTWARE = Software(name="mantid", version=mantid_version)

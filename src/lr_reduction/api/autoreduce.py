@@ -7,9 +7,10 @@ Re-grows the sequence's on-disk assembly (§6.4.4, §2.4.1.a).
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
 
-from lr_reduction.api._shared import get_direct_beam_config, get_direct_beams, locate_configuration_relative_to
+from lr_reduction.api._shared import get_direct_beam_name, get_direct_beams, locate_configuration_relative_to
 from lr_reduction.api._single_run import SingleRunReduction
 from lr_reduction.api.interfaces import Entrypoint
 from lr_reduction.io import ConfigLoader, RunLoader
@@ -19,9 +20,9 @@ from lr_reduction.models.config import ReductionConfig
 from lr_reduction.models.results import CombinedReductionResult, ReductionResult
 from lr_reduction.operations import CombineResultsOperation
 from lr_reduction.types import SingleReductionInput
-from lr_reduction.utils import get_logger
+from lr_reduction.utils.logging import setup_logging
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class AutoreduceSingleRun(SingleRunReduction):
@@ -43,9 +44,9 @@ class AutoreduceSingleRun(SingleRunReduction):
         #       still a stub, so the log it reads is the loader's placeholder rather than
         #       this run's recorded value.
         self.sequence_number = run.sequence_number
-        db_config = get_direct_beam_config(run.sequence_number, config)
-        direct_beams = get_direct_beams(self._run_loader, db_config)
-        return SingleReductionInput(run_data=run, direct_beams=direct_beams, direct_beam_config=db_config)
+        db_name = get_direct_beam_name(run.sequence_number, config)
+        direct_beams = get_direct_beams(self._run_loader, config, db_name)
+        return SingleReductionInput(run_data=run, direct_beams=direct_beams, direct_beam_name=db_name)
 
     @property
     def output_directory(self) -> Path:
@@ -99,6 +100,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("nexus_file_path", type=Path)
     parser.add_argument("output_directory_path", type=Path)
     args = parser.parse_args(argv)
+    setup_logging()
     reduce_auto(args.nexus_file_path, args.output_directory_path)
 
 

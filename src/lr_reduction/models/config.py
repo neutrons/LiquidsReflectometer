@@ -172,12 +172,40 @@ class Corrections(BaseModel):
 
 
 class PeakFitConfig(BaseModel):
-    """Specular-peak fitting parameters."""
+    """Beam-peak fitting parameters for the reflected and the direct beam alike."""
 
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
-    type: Literal["gauss", "supergauss"] = Field("supergauss")
-    pad: int = Field(1, ge=0)
-    background: Literal["linear", "constant", "none"] = Field("linear")
+    type: Literal["gauss", "supergauss"] = Field("supergauss", description="Peak model")
+    background: Literal["linear", "constant", "none"] = Field("linear", description="Background model under the peak")
+    pad: int = Field(1, ge=0, description="Pixels added on both sides of the peak range for the fit window")
+
+
+class ChopperCutConfig(BaseModel):
+    """Chopper-2 frame-overlap cut: ``t_cut [ms] = (a1 * phase - a0) / 1000 + offset_ms``."""
+
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    coefficients: tuple[float, float] = Field((2.077, 16818.0), description="(a1, a0) of the linear fit to the phase")
+    offset_ms: float = Field(1.0, description="Offset added to the fitted cut time, in ms")
+
+
+class DirectBeamTrimConfig(BaseModel):
+    """TOF trimming of each direct-beam run before the composite is merged."""
+
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    apply: bool = Field(True, description="Enable direct-beam TOF trimming")
+    chopper_cut: ChopperCutConfig = Field(default_factory=ChopperCutConfig)
+    intensity_threshold: float = Field(
+        0.36,
+        ge=0,
+        description="Smallest reliable intensity per `intensity_tof_step` bin, in counts per µA·h",
+    )
+    intensity_tof_step: float = Field(50.0, gt=0, description="Bin width of the intensity histogram, µs")
+    dead_time_threshold: float = Field(1.25, ge=1, description="Largest reliable dead-time correction factor")
+    dead_time_threshold_lowest_wavelength: float = Field(
+        1.5,
+        ge=1,
+        description="`dead_time_threshold` for the thickest-Cd run, which covers the shortest wavelengths",
+    )
 
 
 class ResolutionConfig(BaseModel):
@@ -280,6 +308,11 @@ class DirectBeamConfig(RunParameters):
     """
 
     direct_beam_run_numbers: list[ID] = Field(min_length=1)
+    flip_atten: bool = Field(
+        False,
+        description="The runs' attenuator logs were recorded with inverted polarity, 0 meaning in the beam",
+    )
+    tof_trim: DirectBeamTrimConfig = Field(default_factory=DirectBeamTrimConfig)
     # TODO:
     #   Not explicitly specified for DB runs; included for symmetry with reflected runs
     #   Determine whether this is actually needed.
@@ -335,12 +368,6 @@ class OutputConfig(BaseModel):
     eight_column: bool = Field(False, description="Use legacy 8-column output format (T, L, dT, dL)")
 
 
-class DiagnosticsConfig(BaseModel):
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
-    plots: bool = Field(True, description="Generate diagnostic plots")
-    rq4: bool = Field(False, description="R*Q^4 view")
-
-
 class AssemblyConfig(BaseModel):
     """Sequence-assembly parameters (§2.4) — apply to the combined curve, not one run.
 
@@ -383,7 +410,6 @@ class ReductionConfig(BaseModel):
     # global settings
     instrument: str = Field("BL4B")
     output: OutputConfig = Field(default_factory=OutputConfig)
-    diagnostics: DiagnosticsConfig = Field(default_factory=DiagnosticsConfig)
     assembly: AssemblyConfig = Field(default_factory=AssemblyConfig)
     corrections: Corrections = Field(default_factory=Corrections)
 
@@ -436,7 +462,8 @@ class ReductionConfig(BaseModel):
         param_cls = ReflectedRunParameters if isinstance(run, ReflectedRunConfig) else RunParameters
         fields = set(param_cls.model_fields)
         defaults = {k: v for k, v in self.defaults.model_dump(exclude_none=True).items() if k in fields}
-        overrides = run.model_dump(include=fields, exclude_none=True)
+        # exclude_unset: a partial nested override must not fill its unset fields with model defaults.
+        overrides = run.model_dump(include=fields, exclude_unset=True, exclude_none=True)
         return param_cls(**_deep_merge(defaults, overrides))
 
 
