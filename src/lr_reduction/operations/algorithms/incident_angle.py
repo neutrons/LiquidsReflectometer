@@ -6,7 +6,7 @@ import numpy as np
 from mantid.api import IEventWorkspaceProperty, MatrixWorkspaceProperty, PythonAlgorithm
 from mantid.kernel import Direction, FloatMandatoryValidator, Property, PythonObjectProperty, StringListValidator
 
-from lr_reduction.exceptions import LogNotFoundError, LogValueError
+from lr_reduction.exceptions import LogValueError
 from lr_reduction.models.algorithms import IncidentAngleResults
 from lr_reduction.utils.registration import register
 from lr_reduction.utils.sample_logs import SampleLogs
@@ -55,38 +55,36 @@ class CalculateIncidentAngle(PythonAlgorithm):
         )
 
     def validateInputs(self):  # noqa: N802
-        issues = {}
-
-        try:
-            self._get_coordinate_mode(SampleLogs(self.getProperty("InputWorkspace").value))
-        except LogValueError as e:
-            issues["InputWorkspace"] = f"Invalid coordinate mode: {e}"
-
+        # Mantid acts only on issues keyed by a declared property, so each workspace's problems are joined
         ref_ws = self.getProperty("InputWorkspace").value
         ref_logs = SampleLogs(ref_ws)
-        db_ws = self.getProperty("DirectBeamWorkspace").value
-        db_logs = SampleLogs(db_ws)
+        db_logs = SampleLogs(self.getProperty("DirectBeamWorkspace").value)
+        ref_problems, db_problems = [], []
+
+        try:
+            self._get_coordinate_mode(ref_logs)
+        except LogValueError as e:
+            ref_problems.append(f"Invalid coordinate mode: {e}")
 
         # Reflected run has the required logs
-        for log in ["tthd", "thi", "ths"]:
-            try:
-                ref_logs.property(log)
-            except LogNotFoundError:
-                issues[f"refl_{log}"] = f"Reflected run is missing required log '{log}'"
+        ref_problems += [f"missing required log '{log}'" for log in ["tthd", "thi", "ths"] if log not in ref_logs]
 
         # Reflected run's instrument carries the geometry ApplyInstrumentSettings puts in force
         instrument = ref_ws.getInstrument()
-        for parameter in ["pixel-width", "sample-det-distance"]:
-            if not instrument.hasParameter(parameter):
-                issues[f"refl_{parameter}"] = f"Reflected run's instrument is missing parameter '{parameter}'"
+        ref_problems += [
+            f"instrument is missing parameter '{parameter}'"
+            for parameter in ["pixel-width", "sample-det-distance"]
+            if not instrument.hasParameter(parameter)
+        ]
 
         # Composite direct beam has the logs the direct beam operation writes
-        for log in ["db_pixel", "tthd"]:
-            try:
-                db_logs.property(log)
-            except LogNotFoundError:
-                issues[f"db_{log}"] = f"Composite direct beam is missing required log '{log}'"
+        db_problems += [f"missing required log '{log}'" for log in ["db_pixel", "tthd"] if log not in db_logs]
 
+        issues = {}
+        if ref_problems:
+            issues["InputWorkspace"] = "Reflected run: " + "; ".join(ref_problems)
+        if db_problems:
+            issues["DirectBeamWorkspace"] = "Composite direct beam: " + "; ".join(db_problems)
         return issues
 
     def _get_coordinate_mode(self, logs: SampleLogs) -> tuple[str, str]:
@@ -119,7 +117,7 @@ class CalculateIncidentAngle(PythonAlgorithm):
         coordinate_mode, motor_log = self._get_coordinate_mode(refl_logs)
         refl_tthd = refl_logs.time_average("tthd")  # can be scalar or array
         refl_thi = refl_logs["thi"]
-        refl_ths = refl_logs.property("ths").value[0]  # TODO (glass): just use time_average?
+        refl_ths = refl_logs.single_value("ths", lambda x: x[0])  # TODO (glass): just use time_average?
 
         # Direct beam metadata
         db_ws = self.getProperty("DirectBeamWorkspace").value

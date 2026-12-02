@@ -1,6 +1,7 @@
 """Unit tests for the CalculateIncidentAngle Mantid algorithm."""
 
 import os
+import re
 
 import numpy as np
 import pytest
@@ -212,8 +213,11 @@ class TestAngleSource:
 
 
 class TestValidateInputs:
-    def validate(self, workspaces, **properties):
-        return make_algorithm(*workspaces, **properties).validateInputs()
+    @staticmethod
+    def assert_rejected(workspaces, prop, problem):
+        """execute() refuses to run, reporting ``problem`` against the declared property ``prop``."""
+        with pytest.raises(RuntimeError, match=f"{prop}: .*{re.escape(problem)}"):
+            make_algorithm(*workspaces).execute()
 
     def test_unknown_angle_source(self, make_workspaces):
         """Rejected by the property's list validator as soon as it is set."""
@@ -228,15 +232,15 @@ class TestValidateInputs:
 
     @pytest.mark.parametrize("missing", ["tthd", "thi", "ths"])
     def test_missing_reflected_log(self, make_workspaces, missing):
-        assert f"refl_{missing}" in self.validate(make_workspaces(reflected={missing: None}))
+        self.assert_rejected(make_workspaces(reflected={missing: None}), "InputWorkspace", f"log '{missing}'")
 
     @pytest.mark.parametrize("missing", ["pixel-width", "sample-det-distance"])
     def test_missing_instrument_parameter(self, make_workspaces, missing):
-        assert f"refl_{missing}" in self.validate(make_workspaces(instrument={missing: None}))
+        self.assert_rejected(make_workspaces(instrument={missing: None}), "InputWorkspace", f"parameter '{missing}'")
 
     @pytest.mark.parametrize("missing", ["db_pixel", "tthd"])
     def test_missing_direct_beam_log(self, make_workspaces, missing):
-        assert f"db_{missing}" in self.validate(make_workspaces(direct_beam={missing: None}))
+        self.assert_rejected(make_workspaces(direct_beam={missing: None}), "DirectBeamWorkspace", f"log '{missing}'")
 
     @pytest.mark.parametrize(
         "logs",
@@ -244,7 +248,7 @@ class TestValidateInputs:
         ids=["unexpected-coordinates", "no-mode-logs"],
     )
     def test_bad_coordinate_mode(self, make_workspaces, logs):
-        assert "InputWorkspace" in self.validate(make_workspaces(reflected=logs))
+        self.assert_rejected(make_workspaces(reflected=logs), "InputWorkspace", "Invalid coordinate mode")
 
 
 # TODO: Real-run expectations against the synthetic direct beam, with the peak 20 pixels above its pixel.
