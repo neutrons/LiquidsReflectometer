@@ -140,14 +140,14 @@ class CalculateIncidentAngle(PythonAlgorithm):
         theta_calc = (alpha + delta_tthd) / 2.0
 
         # Motor angle/pixel and source log name
-        motor_theta = (refl_thi + theta_offset) if motor_log == "thi" else (refl_ths + theta_offset)
-        y_motor = db_pixel - np.tan(np.radians(delta_tthd - 2 * motor_theta)) * (sample_det_distance / pixel_width)
+        theta_motor = (refl_thi + theta_offset) if motor_log == "thi" else (refl_ths + theta_offset)
+        y_motor = db_pixel - np.tan(np.radians(delta_tthd - 2 * theta_motor)) * (sample_det_distance / pixel_width)
 
         # Central angle and reference pixel
         angle_source = self.getProperty("AngleSource").value
         match angle_source:
             case "motor":
-                theta_central = motor_theta
+                theta_central = theta_motor
                 y_ref = y_motor
             case "detector":
                 theta_central = theta_calc
@@ -161,7 +161,7 @@ class CalculateIncidentAngle(PythonAlgorithm):
             y_ref=y_ref,
             theta_calc=theta_calc,
             coordinate_mode=coordinate_mode,
-            motor_theta=motor_theta,
+            theta_motor=theta_motor,
             y_motor=y_motor,
             motor_log=motor_log,
         )

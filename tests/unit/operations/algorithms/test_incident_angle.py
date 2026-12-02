@@ -138,7 +138,7 @@ class TestCoordinateMode:
         result = run_algorithm(*make_workspaces(reflected=logs))
         assert result.coordinate_mode == mode
         assert result.motor_log == motor_log
-        assert result.motor_theta == pytest.approx(first_sample(motor_log))
+        assert result.theta_motor == pytest.approx(first_sample(motor_log))
 
     def test_coordinates_log_takes_precedence_over_operating_mode(self, make_workspaces):
         logs = {"BL4B:CS:Mode:Coordinates": 1, "BL4B:CS:ExpPl:OperatingMode": "Free Liquid"}
@@ -166,7 +166,7 @@ class TestThetaCalc:
 class TestMotor:
     def test_theta_offset_is_added_to_motor_angle(self, make_workspaces):
         result = run_algorithm(*make_workspaces(), ThetaOffset=0.05)
-        assert result.motor_theta == pytest.approx(REFLECTED_LOGS["thi"] + 0.05)
+        assert result.theta_motor == pytest.approx(REFLECTED_LOGS["thi"] + 0.05)
 
     @pytest.mark.parametrize("mode", [0, 1])
     def test_y_motor_inverts_theta_calc(self, make_workspaces, mode):
@@ -177,7 +177,7 @@ class TestMotor:
         detector = run_algorithm(
             *workspaces, AngleSource="detector", SpecularPixel=motor.y_motor, ThetaOffset=theta_offset
         )
-        assert detector.theta_calc == pytest.approx(motor.motor_theta)
+        assert detector.theta_calc == pytest.approx(motor.theta_motor)
 
 
 def test_reflect_down_angles_stay_negative(make_workspaces):
@@ -195,7 +195,7 @@ class TestAngleSource:
 
     def test_motor(self, make_workspaces):
         result = run_algorithm(*make_workspaces(), ThetaOffset=0.02, SpecularPixel=self.SPECULAR_PIXEL)
-        assert result.theta_central == pytest.approx(result.motor_theta)
+        assert result.theta_central == pytest.approx(result.theta_motor)
         assert result.y_ref == pytest.approx(result.y_motor)
 
     def test_detector(self, make_workspaces):
