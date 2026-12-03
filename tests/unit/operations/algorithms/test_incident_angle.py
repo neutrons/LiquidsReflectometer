@@ -3,6 +3,7 @@
 import os
 import re
 
+import mantid.simpleapi as simpleapi
 import numpy as np
 import pytest
 from mantid.kernel import FloatTimeSeriesProperty, Int32TimeSeriesProperty, StringTimeSeriesProperty
@@ -15,7 +16,7 @@ from mantid.simpleapi import (
     mtd,
 )
 
-from lr_reduction.operations.algorithms.incident_angle import CalculateIncidentAngle
+from lr_reduction.operations.algorithms import incident_angle  # noqa: F401 -- registers CalculateIncidentAngle
 from lr_reduction.utils.sample_logs import SampleLogs
 
 # Instrument geometry: pixel width in mm, sample-detector distance in m (as legacy settings.json).
@@ -104,23 +105,14 @@ def make_workspaces():
             DeleteWorkspace(name)
 
 
-def make_algorithm(reflected, direct_beam, **properties):
-    algorithm = CalculateIncidentAngle()
-    algorithm.initialize()
-    algorithm.setRethrows(True)  # otherwise execute() logs a failure and returns False
-    algorithm.setProperty("InputWorkspace", reflected)
-    algorithm.setProperty("DirectBeamWorkspace", direct_beam)
-    for name, value in {"SpecularPixel": DB_PIXEL, **properties}.items():
-        if value is not None:  # None leaves the property unset
-            algorithm.setProperty(name, value)
-    return algorithm
-
-
 def run_algorithm(reflected, direct_beam, **properties):
-    """Validate and execute the algorithm, returning its IncidentAngle output."""
-    algorithm = make_algorithm(reflected, direct_beam, **properties)
-    algorithm.execute()
-    return algorithm.getProperty("IncidentAngle").value
+    """Call `mantid.simpleapi.CalculateIncidentAngle`, returning its IncidentAngle output.
+
+    Only reduces repetition across tests: it takes the workspace pair `make_workspaces` returns and
+    defaults SpecularPixel to DB_PIXEL; ``properties`` are passed through unchanged.
+    """
+    properties.setdefault("SpecularPixel", DB_PIXEL)
+    return simpleapi.CalculateIncidentAngle(InputWorkspace=reflected, DirectBeamWorkspace=direct_beam, **properties)
 
 
 class TestCoordinateMode:
@@ -217,18 +209,18 @@ class TestValidateInputs:
     def assert_rejected(workspaces, prop, problem):
         """execute() refuses to run, reporting ``problem`` against the declared property ``prop``."""
         with pytest.raises(RuntimeError, match=f"{prop}: .*{re.escape(problem)}"):
-            make_algorithm(*workspaces).execute()
+            run_algorithm(*workspaces)
 
     def test_unknown_angle_source(self, make_workspaces):
         """Rejected by the property's list validator as soon as it is set."""
         with pytest.raises(ValueError, match="AngleSource"):
-            make_algorithm(*make_workspaces(), AngleSource="encoder")
+            run_algorithm(*make_workspaces(), AngleSource="encoder")
 
     def test_specular_pixel_required(self, make_workspaces):
-        """Mandatory for every angle source; the property validator rejects it before validateInputs runs."""
-        algorithm = make_algorithm(*make_workspaces(), SpecularPixel=None)
-        with pytest.raises(RuntimeError, match="invalid Properties"):
-            algorithm.execute()
+        """Mandatory for every angle source; `mantid.simpleapi` refuses the call before the algorithm runs."""
+        reflected, direct_beam = make_workspaces()
+        with pytest.raises(TypeError, match="missing required arguments: 'SpecularPixel'"):
+            simpleapi.CalculateIncidentAngle(InputWorkspace=reflected, DirectBeamWorkspace=direct_beam)
 
     @pytest.mark.parametrize("missing", ["tthd", "thi", "ths"])
     def test_missing_reflected_log(self, make_workspaces, missing):

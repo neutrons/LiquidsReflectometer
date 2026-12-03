@@ -1,9 +1,9 @@
 """Mantid algorithms of the reduction, each registered by `lr_reduction.utils.registration.register` on import.
 
-Importing this package registers all of them, so they can be called through `mantid.simpleapi`.
+This module exposes lr_reduction algorithms to mantid.simpleapi, rather than being intended to denote a public API.
 """
 
-from lr_reduction.operations.algorithms import (
+from lr_reduction.operations.algorithms import (  # noqa: F401
     apply_dead_time_correction,
     calculate_dead_time_correction,
     cd_attenuation_correction,
@@ -14,15 +14,3 @@ from lr_reduction.operations.algorithms import (
     slit_scan_correction,
     trim_direct_beam_tof,
 )
-
-__all__ = [
-    "apply_dead_time_correction",
-    "calculate_dead_time_correction",
-    "cd_attenuation_correction",
-    "convert_tof_to_wavelength",
-    "incident_angle",
-    "merge_direct_beam_segments",
-    "roi_extraction",
-    "slit_scan_correction",
-    "trim_direct_beam_tof",
-]

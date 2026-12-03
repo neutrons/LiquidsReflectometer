@@ -44,10 +44,4 @@ class LogUnitError(SampleLogsError, LrValidationError):
 
 
 class LogValueError(SampleLogsError, LrValidationError):
-    """A log's value is not one the caller was willing to accept.
-
-    Raised by `SampleLogs.__getitem__` for a time series whose entries are not all equal,
-    in which case the caller must state the reduction explicitly via
-    `single_value(name, operation=...)` or `time_average(name)`; and by any accessor for a
-    series that records no values at all, where no reduction would help.
-    """
+    """A log's value is not one the caller was willing to accept."""
