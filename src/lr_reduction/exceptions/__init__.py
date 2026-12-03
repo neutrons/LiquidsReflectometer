@@ -34,6 +34,7 @@ from lr_reduction.exceptions.sample_logs import (
     LogNotFoundError,
     LogTypeError,
     LogUnitError,
+    LogValueError,
     SampleLogsError,
 )
 from lr_reduction.exceptions.workspace import (
@@ -52,6 +53,7 @@ __all__ = [
     "IncompleteRunDataError",
     "LoaderError",
     "LogNotFoundError",
+    "LogValueError",
     "LogTypeError",
     "LogUnitError",
     "LrReductionError",

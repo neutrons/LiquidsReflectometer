@@ -106,7 +106,9 @@ class AngleConfig(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
-    use_calculated_theta: bool = Field(False, description="False: use motor angle; True: fit/calculate theta")
+    source: Literal["motor", "detector", "sample"] = Field(
+        "motor", description="Which angle reading is trusted for the incident angle calculation"
+    )
     theta_offset: float = Field(0.0, description="Offset angle in degrees")
     theta_offset_error: float | None = Field(None, description="Error in offset angle in degrees")
 
