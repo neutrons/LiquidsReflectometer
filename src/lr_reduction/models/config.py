@@ -8,10 +8,8 @@ with every field optional, as per-run overrides on `DirectBeamConfig`/`Reflected
 Composite direct beams live in their own named key space and are referenced by name from reflected runs.
 """
 
-from __future__ import annotations
-
 import math
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -30,7 +28,7 @@ class PixelRange(BaseModel):
     max: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def _ordered(self) -> PixelRange:
+    def _ordered(self) -> Self:
         if self.max < self.min:
             raise ValueError(f"pixel range max ({self.max}) < min ({self.min})")
         return self
@@ -49,7 +47,7 @@ class AcceptanceWindow(BaseModel):
     tof: tuple[float, float] | None = None  # (tof_min, tof_max), microseconds
 
     @model_validator(mode="after")
-    def _ordered(self) -> AcceptanceWindow:
+    def _ordered(self) -> Self:
         if self.wavelength is not None:
             lo, hi = self.wavelength
             if lo <= 0:
@@ -76,7 +74,7 @@ class QBinning(BaseModel):
     coverage_threshold: float = Field(1.0, ge=0, le=1, description="Q-line coverage threshold")
 
     @model_validator(mode="after")
-    def _ordered(self) -> QBinning:
+    def _ordered(self) -> Self:
         if self.q_max <= self.q_min:
             raise ValueError(f"q_max ({self.q_max}) must exceed q_min ({self.q_min})")
         return self
@@ -143,7 +141,7 @@ class EmissionTimeConfig(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _coefficients_are_t0_t1(self) -> EmissionTimeConfig:
+    def _coefficients_are_t0_t1(self) -> Self:
         # The model t_emit(lambda) = t0 + t1 * lambda has exactly two coefficients; any other
         # length cannot be mapped onto it, and a non-finite value would poison every event.
         if self.coefficients is None:
@@ -235,7 +233,7 @@ class RunFilter(BaseModel):
     log_max: float | None = Field(None, description="Maximum log value")
 
     @model_validator(mode="after")
-    def _has_criterion(self) -> RunFilter:
+    def _has_criterion(self) -> Self:
         has_time = self.start_time is not None or self.stop_time is not None
         has_log = self.log_name is not None
         if not (has_time or has_log):
@@ -243,7 +241,7 @@ class RunFilter(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _ordered(self) -> RunFilter:
+    def _ordered(self) -> Self:
         if self.start_time is not None and self.stop_time is not None and self.stop_time <= self.start_time:
             raise ValueError(f"stop_time ({self.stop_time}) must exceed start_time ({self.start_time})")
         if self.log_min is not None and self.log_max is not None and self.log_max <= self.log_min:
@@ -288,7 +286,7 @@ class ReflectedRunParameters(RunParameters):
     trim: tuple[int, int] | None = Field(None, description="(pre_cut, post_cut) points trimmed from curve ends")
 
     @model_validator(mode="after")
-    def _trim_non_negative(self) -> ReflectedRunParameters:
+    def _trim_non_negative(self) -> Self:
         if self.trim is not None and (self.trim[0] < 0 or self.trim[1] < 0):
             raise ValueError(f"trim values must be non-negative, got {self.trim}")
         return self
@@ -333,7 +331,7 @@ class ReflectedRunConfig(ReflectedRunParameters):
     filter: RunFilter | None = Field(None, description="Optional time and/or log-value filter")
 
     @model_validator(mode="after")
-    def _one_source(self) -> ReflectedRunConfig:
+    def _one_source(self) -> Self:
         has_run_number = self.run_number is not None
         has_source_runs = self.source_runs is not None
         if has_run_number == has_source_runs:
@@ -387,7 +385,7 @@ class AssemblyConfig(BaseModel):
     normalize_first_angle: bool = Field(False, description="Normalize the first angle")
 
     @model_validator(mode="after")
-    def _ordered(self) -> AssemblyConfig:
+    def _ordered(self) -> Self:
         if self.scale_factor_q_range is not None:
             q_min, q_max = self.scale_factor_q_range
             if q_min <= 0:
@@ -421,7 +419,7 @@ class ReductionConfig(BaseModel):
     runs: dict[ID, ReflectedRunConfig] = Field(default_factory=dict)  # keyed by sequence_number
 
     @model_validator(mode="after")
-    def _referential_integrity(self) -> ReductionConfig:
+    def _referential_integrity(self) -> Self:
         """Every reflected run's `direct_beam` reference must resolve, and its dict key must
         agree with its own `sequence_number` (a dict cannot hold duplicate keys, but key and
         field can still drift apart independently)."""
@@ -437,7 +435,7 @@ class ReductionConfig(BaseModel):
         return self
 
     # TODO (Glass): consider removing
-    def for_run(self, sequence_number: int) -> ReductionConfig:
+    def for_run(self, sequence_number: int) -> "ReductionConfig":
         """
         Extract a valid one-run config.
 

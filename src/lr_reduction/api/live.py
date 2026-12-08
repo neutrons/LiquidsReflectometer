@@ -1,8 +1,6 @@
 """Live-reduction entrypoint (§6.4.5): drives one in-memory reflected-run workspace,
 re-reducing as more events arrive."""
 
-from __future__ import annotations
-
 import argparse
 
 from mantid.dataobjects import EventWorkspace

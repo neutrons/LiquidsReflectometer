@@ -1,7 +1,5 @@
 """Exceptions raised while loading or validating a reduction configuration."""
 
-from __future__ import annotations
-
 from lr_reduction.exceptions.base import (
     LrReductionError,
     LrValidationError,

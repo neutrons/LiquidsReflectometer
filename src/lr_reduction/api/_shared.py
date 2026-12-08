@@ -6,8 +6,6 @@ are implemented. Centralizing them keeps the leaves thin wrappers (§6.4.3) inst
 duplicating stub logic across manual.py/live.py/autoreduce.py.
 """
 
-from __future__ import annotations
-
 import logging
 from pathlib import Path
 

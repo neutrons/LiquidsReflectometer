@@ -4,8 +4,6 @@ A thin composite in the autoreduce workflow.
 Re-grows the sequence's on-disk assembly (§6.4.4, §2.4.1.a).
 """
 
-from __future__ import annotations
-
 import argparse
 import logging
 from pathlib import Path
