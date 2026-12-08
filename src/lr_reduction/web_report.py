@@ -218,7 +218,7 @@ def generate_report_sections(
         report = generate_report_section_direct_beam_parameters(workspace)
         template_data = None
     else:
-        logger.error("Invalid data type for report: %s", data_type.name)
+        logger.error(f"Invalid data type for report: {data_type.name}")
         return ReportSections("", [], "")
 
     run_meta_data = generate_report_section_run_meta_data(workspace)
@@ -227,7 +227,7 @@ def generate_report_sections(
         plots = generate_report_plots(workspace, template_data, data_type)
     except Exception as e:  # noqa: BLE001
         logger.notice(f"Could not generate plots: {e}")
-        logger.error("Could not generate plots", exc_info=True)
+        logger.error("Could not generate plots")
 
     logger.notice(f"  - report: {len(report)} {len(plots)}")
 
