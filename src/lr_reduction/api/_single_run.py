@@ -5,8 +5,6 @@ configuration and data come from (load_configuration / load_data); this base
 carries the identical call_operations / save_output steps.
 """
 
-from __future__ import annotations
-
 from pathlib import Path
 
 from lr_reduction.api.interfaces import Entrypoint
