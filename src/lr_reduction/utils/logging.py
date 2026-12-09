@@ -55,10 +55,10 @@ LOG_FMT = OriginFormatter(fmt=_FMT, datefmt=_DATE_FMT)
 
 
 def setup_logging(
-    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] | None = None,
-    rotate: bool | None = None,
-    num_backups: int | None = None,
-    log_file: str | Path | None = None,
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = app_config["logging.level"],
+    rotate: bool = app_config["logging.rotating_log_files"],
+    num_backups: int = app_config["logging.num_backups"],
+    log_file: str | Path = app_config["logging.log_file"],
     reset_handlers: bool = True,
 ):
     """Configure logging with a custom format and optional timed rotating file handler.
@@ -77,11 +77,6 @@ def setup_logging(
         If True, remove existing handlers from the root logger before adding new ones.
         This prevents duplicate logs if setup_logging is called multiple times.
     """
-
-    level = app_config["logging.level"] if level is None else level
-    rotate = app_config["logging.rotating_log_files"] if rotate is None else rotate
-    num_backups = app_config["logging.num_backups"] if num_backups is None else num_backups
-    log_file = app_config["logging.log_file"] if log_file is None else log_file
 
     logging.getLogger().setLevel(level)
 

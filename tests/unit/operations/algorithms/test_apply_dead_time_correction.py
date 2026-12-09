@@ -2,6 +2,7 @@
 
 import os
 
+import mantid.simpleapi as simpleapi
 import numpy as np
 import pytest
 from mantid.api import IEventWorkspace
@@ -18,10 +19,7 @@ from mantid.simpleapi import (
 from lr_reduction.legacy import event_reduction
 from lr_reduction.legacy.reduction_template_reader import ReductionParameters
 from lr_reduction.legacy.utils import amend_config
-from lr_reduction.operations.algorithms.apply_dead_time_correction import (
-    ApplyDeadTimeCorrection,
-    dead_time_curve_issues,
-)
+from lr_reduction.operations.algorithms.apply_dead_time_correction import dead_time_curve_issues
 
 # Events of the sample workspace span this TOF range.
 TOF_MIN, TOF_MAX = 8000.0, 56000.0
@@ -76,23 +74,21 @@ def make_curve(workspaces):
     return make
 
 
-def make_algorithm(input_workspace, curve):
-    algorithm = ApplyDeadTimeCorrection()
-    algorithm.initialize()
-    algorithm.setProperty("InputWorkspace", input_workspace)
-    algorithm.setProperty("DeadTimeCorrectionWorkspace", curve)
-    algorithm.setProperty("OutputWorkspace", OUTPUT_WORKSPACE)
-    return algorithm
-
-
-def validate(input_workspace, curve):
-    return make_algorithm(input_workspace, curve).validateInputs()
-
-
 def run_algorithm(input_workspace, curve):
-    algorithm = make_algorithm(input_workspace, curve)
-    algorithm.execute()
-    return mtd[OUTPUT_WORKSPACE]
+    """Call `mantid.simpleapi.ApplyDeadTimeCorrection`, returning the corrected workspace.
+
+    Only reduces repetition across tests: it supplies OutputWorkspace=OUTPUT_WORKSPACE, the name
+    the ``workspaces`` fixture deletes on teardown.
+    """
+    return simpleapi.ApplyDeadTimeCorrection(
+        InputWorkspace=input_workspace, DeadTimeCorrectionWorkspace=curve, OutputWorkspace=OUTPUT_WORKSPACE
+    )
+
+
+def assert_curve_rejected(events, curve, problem):
+    """The algorithm refuses to run, reporting ``problem`` against DeadTimeCorrectionWorkspace."""
+    with pytest.raises(RuntimeError, match=f"DeadTimeCorrectionWorkspace: .*{problem}"):
+        run_algorithm(events, curve)
 
 
 # dead_time_curve_issues, the curve checks shared by every algorithm consuming the curve
@@ -155,50 +151,42 @@ def test_every_issue_of_a_curve_is_reported_in_check_order(make_curve):
 
 
 def test_valid_inputs_pass(events, make_curve):
-    assert validate(events, make_curve()) == {}
+    run_algorithm(events, make_curve())
 
 
 def test_zero_factors_are_allowed(events, make_curve):
     """Bins above the threshold are set to zero by the curve-computing algorithm."""
-    assert validate(events, make_curve(factors=(1.0, 1.1, 0.0, 0.0))) == {}
+    run_algorithm(events, make_curve(factors=(1.0, 1.1, 0.0, 0.0)))
 
 
 def test_input_not_in_tof_is_rejected(events, make_curve):
     ConvertUnits(InputWorkspace=events, Target="Wavelength", OutputWorkspace=events)
 
     with pytest.raises(ValueError, match="InputWorkspace .* must have units of TOF"):
-        make_algorithm(events, make_curve())
+        run_algorithm(events, make_curve())
 
 
 def test_curve_not_in_tof_is_rejected(events, make_curve):
     with pytest.raises(ValueError, match="DeadTimeCorrectionWorkspace .* must have units of TOF"):
-        make_algorithm(events, make_curve(unit="Wavelength"))
+        run_algorithm(events, make_curve(unit="Wavelength"))
 
 
 def test_curve_with_several_spectra_is_rejected(events, make_curve):
-    issues = validate(events, make_curve(spectra=2))
-
-    assert "one spectrum" in issues["DeadTimeCorrectionWorkspace"]
+    assert_curve_rejected(events, make_curve(spectra=2), "one spectrum")
 
 
 @pytest.mark.parametrize(("x_min", "x_max"), [(TOF_MIN + 1000.0, 60000.0), (0.0, TOF_MAX - 1000.0)])
 def test_curve_not_covering_the_events_is_rejected(events, make_curve, x_min, x_max):
-    issues = validate(events, make_curve(x_min=x_min, x_max=x_max))
-
-    assert "does not cover" in issues["DeadTimeCorrectionWorkspace"]
+    assert_curve_rejected(events, make_curve(x_min=x_min, x_max=x_max), "does not cover")
 
 
 def test_negative_factor_is_rejected(events, make_curve):
-    issues = validate(events, make_curve(factors=(1.0, -0.1, 1.2, 1.3)))
-
-    assert "negative" in issues["DeadTimeCorrectionWorkspace"]
+    assert_curve_rejected(events, make_curve(factors=(1.0, -0.1, 1.2, 1.3)), "negative")
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf])
 def test_undefined_factor_is_rejected(events, make_curve, bad):
-    issues = validate(events, make_curve(factors=(1.0, bad, 1.2, 1.3)))
-
-    assert "undefined" in issues["DeadTimeCorrectionWorkspace"]
+    assert_curve_rejected(events, make_curve(factors=(1.0, bad, 1.2, 1.3)), "undefined")
 
 
 def test_each_event_is_weighted_by_the_factor_of_its_curve_bin(events, make_curve):
@@ -268,11 +256,6 @@ def test_history_records_the_algorithm_and_its_inputs(events, make_curve):
     assert last.name() == "ApplyDeadTimeCorrection"
     assert last.getPropertyValue("InputWorkspace") == events
     assert last.getPropertyValue("DeadTimeCorrectionWorkspace") == curve
-
-
-def test_invalid_curve_stops_the_algorithm(events, make_curve):
-    with pytest.raises(RuntimeError, match="negative"):
-        run_algorithm(events, make_curve(factors=(1.0, -0.1, 1.2, 1.3)))
 
 
 def total_weight(workspace):
