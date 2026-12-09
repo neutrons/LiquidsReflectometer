@@ -228,6 +228,7 @@ def generate_report_sections(
             report = generate_report_section_reduction_parameters(workspace, template_data, meta_data)
         else:
             logger.error("Reflected beam type requires a template or setting file to be provided")
+            return ReportSections("", [], "")
 
     elif data_type == DataType.DIRECT_BEAM:
         report = generate_report_section_direct_beam_parameters(workspace)
