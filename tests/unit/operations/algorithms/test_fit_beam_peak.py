@@ -319,14 +319,36 @@ def test_all_zero_profile(make_detector):
         run_algorithm(histogram)
 
 
-def test_fit_with_negative_width_fails(make_detector):
-    """A weak peak on a strong background: the Gaussian fit converges with a negative Sigma."""
+def test_fit_with_negative_height_fails(make_detector):
+    """A weak peak on a strong background: the Gaussian fit converges on a dip, with a negative Height."""
 
     def weak_peak(y):
         return 20.0 * np.exp(-(((y - CENTRE) / SIGMA) ** 2) / 2) + 300.0
 
     with pytest.raises(RuntimeError, match="The beam-peak fit is invalid"):
         run_algorithm(make_detector(profile=weak_peak), "gauss", "linear")
+
+
+def test_negative_sigma_is_a_valid_fit(make_detector):
+    """Gaussian depends on Sigma only through Sigma², so a fit that ends at a negative Sigma is valid."""
+
+    def peak(y):
+        return 40.0 * np.exp(-(((y - CENTRE) / SIGMA) ** 2) / 2) + 300.0
+
+    algorithm = run_algorithm(make_detector(profile=peak), "gauss", "linear")
+
+    assert algorithm.getProperty("PeakWidth").value > 0
+    assert abs(centre(algorithm) - CENTRE) < 3 * algorithm.getProperty("PeakCentreError").value
+
+
+def test_peak_too_weak_to_locate_fails(make_detector):
+    """The fitted hump stands in for the background, and the centre's uncertainty is wider than the window."""
+
+    def weak_peak(y):
+        return 20.0 * np.exp(-(((y - CENTRE) / SIGMA) ** 2) / 2) + 300.0
+
+    with pytest.raises(RuntimeError, match="The beam-peak fit is invalid"):
+        run_algorithm(make_detector(profile=weak_peak))
 
 
 @pytest.mark.parametrize(

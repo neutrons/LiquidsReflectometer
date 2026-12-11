@@ -142,7 +142,7 @@ class FitBeamPeak(PythonAlgorithm):
         for name, doc in (
             ("PeakCentre", "Fitted centroid, in y pixels"),
             ("PeakCentreError", "Fit uncertainty of PeakCentre, not scaled by ChiSquaredOverDoF"),
-            ("PeakWidth", "Fitted Sigma of the peak function"),
+            ("PeakWidth", "|Sigma| of the fitted peak function"),
             ("ChiSquaredOverDoF", "Goodness of fit"),
         ):
             self.declareProperty(name, 0.0, doc, direction=Direction.Output)
@@ -219,13 +219,22 @@ class FitBeamPeak(PythonAlgorithm):
                 fit, function, peak_function = self._fit(function, profile, start)
         centre = peak_function.getParameterValue("PeakCentre")
         centre_error = peak_function.getError("PeakCentre")
-        sigma = peak_function.getParameterValue("Sigma")
-        # A converged status does not make a valid fit, and the constraints are only penalties.
-        if not y_pixels[0] <= centre <= y_pixels[-1] or not np.isfinite(centre_error) or not sigma > 0:
+        # Both peak functions depend on Sigma only through its square or absolute value.
+        sigma = abs(peak_function.getParameterValue("Sigma"))
+        height = peak_function.getParameterValue("Height")
+        window = y_pixels[-1] - y_pixels[0]
+        # A converged status does not make a valid fit, and the constraints are only penalties. A centre
+        # whose uncertainty spans the window says nothing about where the beam is.
+        if (
+            not y_pixels[0] <= centre <= y_pixels[-1]
+            or not np.isfinite(centre_error)
+            or 2 * centre_error > window
+            or not height > 0
+        ):
             raise RuntimeError(
                 f"The beam-peak fit is invalid: PeakCentre {centre} ± {centre_error} (window "
-                f"[{y_pixels[0]}, {y_pixels[-1]}]), Sigma {sigma}. Fitted function: {function}. "
-                f"Starting function: {start}"
+                f"[{y_pixels[0]}, {y_pixels[-1]}]), Height {height}, Sigma {sigma}. Fitted function: "
+                f"{function}. Starting function: {start}"
             )
         self.setProperty("PeakCentre", centre)
         self.setProperty("PeakCentreError", centre_error)
