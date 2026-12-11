@@ -38,25 +38,44 @@ jobs:
         with:
           manifest-path: pyproject.toml
 
-      - name: Configure Git credentials for code.ornl.gov
+      # The cache key is the commit the test data submodule is pinned to
+      - name: Compute test data cache key
+        id: data-key
+        run: echo "sha=$(git rev-parse HEAD:tests/data/liquidsreflectometer-data)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore test data from cache
+        id: data-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tests/data/liquidsreflectometer-data
+          key: test-data-${{ steps.data-key.outputs.sha }}
+
+      - name: Download test data
+        id: data-download
         # Dependabot has no access to the data repository token
-        if: github.actor != 'dependabot[bot]'
+        if: steps.data-cache.outputs.cache-hit != 'true' && github.actor != 'dependabot[bot]'
         env:
           TOKEN: ${{ secrets.DATA_READ_TOKEN }}
         run: |
           git config --global url."https://gitlab-ci-token:${TOKEN}@code.ornl.gov/".insteadOf "https://code.ornl.gov/"
-
-      - name: Download test data
-        if: github.actor != 'dependabot[bot]'
-        run: |
           git submodule update --init
           git submodule foreach --recursive git lfs pull
           echo "data repo size: $(du -sh tests/data/liquidsreflectometer-data)"
 
+      # Save right after the download so the cache is kept even when tests fail
+      - name: Save test data to cache
+        if: steps.data-download.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tests/data/liquidsreflectometer-data
+          key: test-data-${{ steps.data-key.outputs.sha }}
+
       - name: Test with coverage
         env:
-          # Dependabot runs without the test data, so skip the tests that need it
-          PYTEST_MARKERS: ${{ github.actor == 'dependabot[bot]' && 'not datarepo' || '' }}
+          # Dependabot cannot download the test data, so skip the tests that need it unless it came from the cache
+          PYTEST_MARKERS: >-
+            ${{ github.actor == 'dependabot[bot]' && steps.data-cache.outputs.cache-hit != 'true'
+            && 'not datarepo' || '' }}
         run: |
           pixi run test-reduction -m "$PYTEST_MARKERS"
 
