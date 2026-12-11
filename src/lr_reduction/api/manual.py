@@ -1,7 +1,5 @@
 """Manual entrypoints: single-run (§6.4.7) and full-sequence (§6.4.6) reduction."""
 
-from __future__ import annotations
-
 import argparse
 from pathlib import Path
 

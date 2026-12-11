@@ -1,5 +1,6 @@
 """Unit tests for the TrimDirectBeamTof Mantid algorithm and its bound functions."""
 
+import mantid.simpleapi as simpleapi
 import numpy as np
 import pytest
 from mantid.api import EventType, IEventWorkspace
@@ -16,7 +17,6 @@ from mantid.simpleapi import (
 
 from lr_reduction.operations.algorithms.trim_direct_beam_tof import (
     CHOPPER2_PHASE_LOG,
-    TrimDirectBeamTof,
     chopper_cut,
     dead_time_cut,
     intensity_cut,
@@ -28,6 +28,9 @@ RUN_NUMBER = 4242
 # With these chopper constants the frame-overlap cut is the phase itself, in µs, so each test
 # sets the chopper cut directly through the phase log.
 IDENTITY_CHOPPER = {"ChopperCutCoefficients": [1.0, 0.0], "ChopperCutOffset": 0.0}
+
+# The two mandatory thresholds, as the calling operation would choose them.
+THRESHOLDS = {"DeadTimeThreshold": 1.25, "IntensityThreshold": 2.0}
 
 # A bright region of five events per 10 µs from 1000 to 9990 µs, then a sparse tail of single
 # events every 200 µs up to 20000 µs. On the default 50 µs grid the bright bins hold 25 events
@@ -106,26 +109,19 @@ def make_curve(workspaces):
     return make
 
 
-def make_algorithm(input_workspace, curve, **properties):
-    algorithm = TrimDirectBeamTof()
-    algorithm.initialize()
-    # As through mantid.simpleapi, so a refusal in PyExec raises rather than only being logged.
-    algorithm.setRethrows(True)
-    algorithm.setProperty("InputWorkspace", input_workspace)
-    algorithm.setProperty("DeadTimeCorrectionWorkspace", curve)
-    algorithm.setProperty("DeadTimeThreshold", 1.25)
-    algorithm.setProperty("IntensityThreshold", 2.0)
-    for name, value in {**IDENTITY_CHOPPER, **properties}.items():
-        algorithm.setProperty(name, value)
-    algorithm.setProperty("OutputWorkspace", OUTPUT_WORKSPACE)
-    return algorithm
-
-
 def run_algorithm(input_workspace, curve, **properties):
-    """Execute the algorithm, returning it for its output properties along with the trimmed workspace."""
-    algorithm = make_algorithm(input_workspace, curve, **properties)
-    algorithm.execute()
-    return algorithm, mtd[OUTPUT_WORKSPACE]
+    """Call `mantid.simpleapi.TrimDirectBeamTof`, returning its outputs as a namedtuple: the trimmed
+    ``OutputWorkspace`` and the cuts ``TOFMin``, ``TOFMax``, ``ChopperCut``, ``DeadTimeCut``, ``IntensityCut``.
+
+    Only reduces repetition across tests: it supplies OutputWorkspace=OUTPUT_WORKSPACE, THRESHOLDS and
+    IDENTITY_CHOPPER as defaults, which ``properties`` override.
+    """
+    return simpleapi.TrimDirectBeamTof(
+        InputWorkspace=input_workspace,
+        DeadTimeCorrectionWorkspace=curve,
+        OutputWorkspace=OUTPUT_WORKSPACE,
+        **{**THRESHOLDS, **IDENTITY_CHOPPER, **properties},
+    )
 
 
 def all_tofs(workspace):
@@ -239,32 +235,32 @@ def test_combined_bounds_match_the_prototype_sequential_cuts():
 def test_surviving_range_is_the_combined_bounds(make_events, make_curve, phase, over, intensity_threshold, expected):
     events, curve = make_events(phase=phase), make_curve(over=over)
 
-    algorithm, trimmed = run_algorithm(events, curve, IntensityThreshold=intensity_threshold)
+    result = run_algorithm(events, curve, IntensityThreshold=intensity_threshold)
 
     tof_min, tof_max = expected
-    assert (algorithm.getProperty("TOFMin").value, algorithm.getProperty("TOFMax").value) == expected
+    assert (result.TOFMin, result.TOFMax) == expected
     inside = DEFAULT_TOFS[(DEFAULT_TOFS >= tof_min) & (DEFAULT_TOFS < tof_max)]
-    np.testing.assert_array_equal(all_tofs(trimmed), np.sort(inside))
+    np.testing.assert_array_equal(all_tofs(result.OutputWorkspace), np.sort(inside))
 
 
 def test_individual_bounds_are_reported(make_events, make_curve):
-    algorithm, _ = run_algorithm(make_events(phase=2000.0), make_curve(over=(3,)))
+    result = run_algorithm(make_events(phase=2000.0), make_curve(over=(3,)))
 
-    assert algorithm.getProperty("ChopperCut").value == 2000.0
-    assert algorithm.getProperty("DeadTimeCut").value == 4000.0
-    assert algorithm.getProperty("IntensityCut").value == FLOOR
+    assert result.ChopperCut == 2000.0
+    assert result.DeadTimeCut == 4000.0
+    assert result.IntensityCut == FLOOR
 
 
 def test_dead_time_cut_is_zero_without_over_threshold_bins(make_events, make_curve):
-    algorithm, _ = run_algorithm(make_events(), make_curve())
+    result = run_algorithm(make_events(), make_curve())
 
-    assert algorithm.getProperty("DeadTimeCut").value == 0.0
-    assert algorithm.getProperty("TOFMin").value == algorithm.getProperty("ChopperCut").value
+    assert result.DeadTimeCut == 0.0
+    assert result.TOFMin == result.ChopperCut
 
 
 def test_events_at_tof_min_are_kept_and_at_tof_max_removed(make_events, make_curve):
     # Both bounds fall exactly on event TOFs: 3000 µs in the bright region, 10000 µs in the tail.
-    _, trimmed = run_algorithm(make_events(phase=3000.0), make_curve())
+    trimmed = run_algorithm(make_events(phase=3000.0), make_curve()).OutputWorkspace
 
     tofs = all_tofs(trimmed)
     assert tofs[0] == 3000.0
@@ -273,20 +269,21 @@ def test_events_at_tof_min_are_kept_and_at_tof_max_removed(make_events, make_cur
 
 
 def test_output_is_an_event_workspace_on_the_single_bin_range(make_events, make_curve):
-    algorithm, trimmed = run_algorithm(make_events(), make_curve())
+    result = run_algorithm(make_events(), make_curve())
+    trimmed = result.OutputWorkspace
 
     assert isinstance(trimmed, IEventWorkspace)
-    expected = [algorithm.getProperty("TOFMin").value, algorithm.getProperty("TOFMax").value]
+    expected = [result.TOFMin, result.TOFMax]
     for index in range(trimmed.getNumberHistograms()):
         np.testing.assert_array_equal(trimmed.x(index), expected)
 
 
 def test_intensity_floor_sums_event_weights(make_events, make_curve):
-    algorithm, trimmed = run_algorithm(make_events(weights=DEFAULT_WEIGHTS), make_curve())
+    result = run_algorithm(make_events(weights=DEFAULT_WEIGHTS), make_curve())
 
-    assert algorithm.getProperty("IntensityCut").value == WEIGHTED_FLOOR
+    assert result.IntensityCut == WEIGHTED_FLOOR
     inside = DEFAULT_TOFS[(DEFAULT_TOFS >= 2000.0) & (DEFAULT_TOFS < WEIGHTED_FLOOR)]
-    np.testing.assert_array_equal(all_tofs(trimmed), np.sort(inside))
+    np.testing.assert_array_equal(all_tofs(result.OutputWorkspace), np.sort(inside))
 
 
 def test_inputs_are_unchanged(make_events, make_curve):
@@ -315,7 +312,7 @@ def test_no_intermediate_workspace_is_left_in_the_ads(make_events, make_curve):
 def test_history_records_the_algorithm_and_its_inputs(make_events, make_curve):
     events, curve = make_events(), make_curve()
 
-    _, trimmed = run_algorithm(events, curve)
+    trimmed = run_algorithm(events, curve).OutputWorkspace
 
     history = trimmed.getHistory()
     last = history.getAlgorithmHistory(history.size() - 1)
@@ -332,7 +329,7 @@ def test_input_not_in_tof_is_rejected(make_events, make_curve):
     ConvertUnits(InputWorkspace=events, Target="Wavelength", OutputWorkspace=events)
 
     with pytest.raises(ValueError, match="InputWorkspace .* must have units of TOF"):
-        make_algorithm(events, make_curve())
+        run_algorithm(events, make_curve())
 
 
 def test_curve_not_in_tof_is_rejected(make_events, workspaces):
@@ -341,7 +338,7 @@ def test_curve_not_in_tof_is_rejected(make_events, workspaces):
     workspaces.append(curve)
 
     with pytest.raises(ValueError, match="DeadTimeCorrectionWorkspace .* must have units of TOF"):
-        make_algorithm(make_events(), curve)
+        run_algorithm(make_events(), curve)
 
 
 def test_input_without_events_is_rejected(make_events, make_curve):
@@ -382,28 +379,24 @@ def test_empty_chopper_phase_log_is_rejected(make_events, make_curve):
     ("name", "value"),
     [("DeadTimeThreshold", 0.99), ("IntensityThreshold", -0.1), ("IntensityTOFStep", 0.0)],
 )
-def test_out_of_bounds_thresholds_are_refused(name, value):
-    algorithm = TrimDirectBeamTof()
-    algorithm.initialize()
-
+def test_out_of_bounds_thresholds_are_refused(make_events, make_curve, name, value):
     with pytest.raises(ValueError, match=name):
-        algorithm.setProperty(name, value)
+        run_algorithm(make_events(), make_curve(), **{name: value})
 
 
 @pytest.mark.parametrize("name", ["DeadTimeThreshold", "IntensityThreshold"])
 def test_thresholds_are_mandatory(make_events, make_curve, name):
     """The calling operation chooses both thresholds per run; the algorithm supplies no default."""
-    algorithm = TrimDirectBeamTof()
-    algorithm.initialize()
-    algorithm.setProperty("InputWorkspace", make_events())
-    algorithm.setProperty("DeadTimeCorrectionWorkspace", make_curve())
-    for threshold in {"DeadTimeThreshold", "IntensityThreshold"} - {name}:
-        algorithm.setProperty(threshold, 1.25)
-    algorithm.setProperty("OutputWorkspace", OUTPUT_WORKSPACE)
+    others = {threshold: value for threshold, value in THRESHOLDS.items() if threshold != name}
 
-    assert algorithm.getProperty(name).isValid != ""
-    with pytest.raises(RuntimeError, match="invalid Properties"):
-        algorithm.execute()
+    with pytest.raises(TypeError, match=f"missing required arguments: '{name}'"):
+        simpleapi.TrimDirectBeamTof(
+            InputWorkspace=make_events(),
+            DeadTimeCorrectionWorkspace=make_curve(),
+            OutputWorkspace=OUTPUT_WORKSPACE,
+            **IDENTITY_CHOPPER,
+            **others,
+        )
 
 
 def test_floor_above_every_bin_is_refused(make_events, make_curve):

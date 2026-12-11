@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from typing import TYPE_CHECKING, NamedTuple
 
 from mantid.api import Workspace
@@ -25,6 +23,6 @@ class SingleReductionInput(NamedTuple):
     loaded for, so `call_operations` can build that composite without re-resolving the reference.
     """
 
-    run_data: RunData
-    direct_beams: list[RunData]
+    run_data: "RunData"
+    direct_beams: list["RunData"]
     direct_beam_name: str

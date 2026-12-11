@@ -3,8 +3,6 @@
 Loops the autoreduction path over a contiguous run-number range for one IPTS experiment
 as prototyped in scripts/shared/batch_reduce.py."""
 
-from __future__ import annotations
-
 import argparse
 import logging
 from pathlib import Path

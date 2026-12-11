@@ -30,10 +30,6 @@ class AmbiguousLogError(SampleLogsError, LrValidationError):
     """
 
 
-class LogUnitError(SampleLogsError, LrValidationError):
-    """The log's recorded unit is not one the caller was willing to accept."""
-
-
 class LogTypeError(SampleLogsError, UnsupportedFormatError):
     """A log's contents and the requested operation are incompatible.
 
@@ -41,3 +37,11 @@ class LogTypeError(SampleLogsError, UnsupportedFormatError):
     one on a vector-valued log that records no times, or a value was written that Mantid
     cannot record as a log at all.
     """
+
+
+class LogUnitError(SampleLogsError, LrValidationError):
+    """The log's recorded unit is not one the caller was willing to accept."""
+
+
+class LogValueError(SampleLogsError, LrValidationError):
+    """A log's value is not one the caller was willing to accept."""

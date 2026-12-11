@@ -1,7 +1,5 @@
 """The unit of "a loaded run" handed from the loader to the operation layer."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from pathlib import Path
 
