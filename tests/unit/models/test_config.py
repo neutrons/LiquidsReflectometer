@@ -125,6 +125,22 @@ def test_effective_merges_defaults_with_run_overrides():
     assert effective.scale_factor == 1.0
 
 
+def test_direct_beam_inherits_and_overrides_peak_fit():
+    """Beam-peak localisation runs on both sides, so the direct beam has its own peak-fit settings."""
+    config = _minimal_config(
+        defaults={"peak_fit": {"type": "gauss", "background": "constant", "pad": 3}},
+        direct_beams={
+            "db_8mm": {"direct_beam_run_numbers": [12345]},
+            "db_4mm": {"direct_beam_run_numbers": [12346], "peak_fit": {"background": "none"}},
+        },
+    )
+    inherited = config.effective(config.direct_beams["db_8mm"]).peak_fit
+    assert (inherited.type, inherited.background, inherited.pad) == ("gauss", "constant", 3)
+    # A partial override keeps the fields it does not set from defaults, not from the model's own defaults.
+    overridden = config.effective(config.direct_beams["db_4mm"]).peak_fit
+    assert (overridden.type, overridden.background, overridden.pad) == ("gauss", "none", 3)
+
+
 def test_apply_overrides_takes_precedence_over_file():
     config = _minimal_config(assembly={"q_norm": 0.015})
     overridden = apply_overrides(config, {"assembly": {"q_norm": 0.05}})
