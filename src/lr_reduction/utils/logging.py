@@ -63,8 +63,8 @@ def setup_logging(
 ):
     """Configure logging with a custom format and optional timed rotating file handler.
 
-    Arguments
-    ---------
+    Parameters
+    ----------
     level: str
         The logging level to set for the root logger. Options are "DEBUG", "INFO", "WARNING", "ERROR", and "CRITICAL".
     rotate: bool
