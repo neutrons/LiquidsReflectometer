@@ -1,5 +1,6 @@
 from itertools import groupby
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -17,7 +18,7 @@ from mantid.simpleapi import (
 )
 
 from lr_reduction import app_config
-from lr_reduction.exceptions import ConfigError, OperationInputError, SampleLogsError
+from lr_reduction.exceptions import ConfigError, OperationError, OperationInputError, SampleLogsError
 from lr_reduction.io.run_loader import RunLoader
 from lr_reduction.models.config import ReductionConfig, RunParameters
 from lr_reduction.models.run_data import RunData
@@ -334,10 +335,18 @@ def _summary(workspace):
     )
 
 
-class _RecordingComposition(DirectBeamCompositionOperation):
-    """Stands in for the steps whose algorithms do not exist yet, and records each working copy.
+class _WithoutInstrumentSettings(DirectBeamCompositionOperation):
+    """Stands in for the instrument-settings step, whose algorithm does not exist yet: the instrument
+    settings stay those of the loaded runs."""
 
-    The instrument settings stay those of the loaded runs, and the beam-peak fit returns
+    def _apply_instrument_settings(self, work):
+        pass
+
+
+class _RecordingComposition(_WithoutInstrumentSettings):
+    """Also stands in for the beam-peak fit, and records each working copy.
+
+    The synthetic runs light every pixel equally, so they have no peak to fit; the fit returns
     ``100 + run / 10`` with error ``run / 1000``. Before `cleanup` deletes the working copies, the
     event workspaces among the names it releases, their emission-time logs and events are kept in
     `recorded`, by run.
@@ -347,10 +356,7 @@ class _RecordingComposition(DirectBeamCompositionOperation):
         super().__init__(*args, **kwargs)
         self.recorded = {}
 
-    def _apply_instrument_settings(self, work):
-        pass
-
-    def _fit_beam_peak(self, work, peak_fit):  # noqa: ARG002
+    def _fit_beam_peak(self, run, work, peak_fit):  # noqa: ARG002
         run_number = mtd[work].getRunNumber()
         return 100.0 + run_number / 10, run_number / 1000
 
@@ -569,14 +575,67 @@ def test_a_failure_at_any_step_leaves_nothing_registered(synthetic_runs, monkeyp
     assert _created_names(before) == set()
 
 
-@pytest.mark.parametrize("step", ["ApplyInstrumentSettings", "FitBeamPeak"])
-def test_missing_algorithms_stop_the_composition(synthetic_runs, step):
+def test_missing_instrument_settings_algorithm_stops_the_composition(synthetic_runs):
     runs = synthetic_runs()
     operation = DirectBeamCompositionOperation(runs, _composition_config(), "db")
-    if step == "FitBeamPeak":
-        operation._apply_instrument_settings = lambda _work: None
     before = set(mtd.getObjectNames())
-    with pytest.raises(NotImplementedError, match=step):
+    with pytest.raises(NotImplementedError, match="ApplyInstrumentSettings"):
+        operation.execute()
+    assert _created_names(before) == set()
+
+
+@pytest.fixture
+def fit_calls(monkeypatch):
+    """Replaces `FitBeamPeak` with a recorder returning ``100 + run / 10`` with error ``run / 1000``.
+
+    Each call is recorded as its properties plus the run number and spectrum count of its input.
+    """
+    calls = []
+
+    def fit_beam_peak(**properties):
+        workspace = mtd[properties["InputWorkspace"]]
+        run_number = workspace.getRunNumber()
+        calls.append({**properties, "run": run_number, "spectra": workspace.getNumberHistograms()})
+        return SimpleNamespace(PeakCentre=100.0 + run_number / 10, PeakCentreError=run_number / 1000)
+
+    monkeypatch.setattr(api, "FitBeamPeak", fit_beam_peak)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("peak_fit", "expected"),
+    [({}, ("supergauss", "linear")), ({"type": "gauss", "background": "none"}, ("gauss", "none"))],
+    ids=["defaults", "configured"],
+)
+def test_each_run_is_fitted_with_the_direct_beams_peak_fit_settings(synthetic_runs, fit_calls, peak_fit, expected):
+    runs = synthetic_runs()
+    config = _composition_config(peak_fit={**peak_fit, "pad": 0})
+    result = _WithoutInstrumentSettings(runs, config, "db").execute()
+    try:
+        assert [call["run"] for call in fit_calls] == list(CD_ORDER)
+        for call in fit_calls:
+            assert (call["PeakFunction"], call["BackgroundFunction"]) == expected
+            # The fit sees the working copy, cut to the direct beam's 2 x 2 box.
+            assert call["spectra"] == 4
+            assert f"REF_L_{call['run']}__" in call["InputWorkspace"]
+        assert [(segment.db_pixel, segment.db_pixel_err) for segment in result.segments] == [
+            (100.0 + run / 10, run / 1000) for run in CD_ORDER
+        ]
+    finally:
+        DeleteWorkspace(result.workspace)
+        DeleteWorkspace(result.weights_workspace)
+
+
+def test_a_failed_peak_fit_names_its_run(synthetic_runs, monkeypatch):
+    def fit_beam_peak(**properties):
+        if mtd[properties["InputWorkspace"]].getRunNumber() == 13:
+            raise RuntimeError("The beam-peak fit is invalid")
+        return SimpleNamespace(PeakCentre=1.5, PeakCentreError=0.1)
+
+    monkeypatch.setattr(api, "FitBeamPeak", fit_beam_peak)
+    operation = _WithoutInstrumentSettings(synthetic_runs(), _composition_config(), "db")
+    before = set(mtd.getObjectNames())
+    with pytest.raises(OperationError, match=r"'db': the beam-peak fit of run 13 failed: The beam-peak fit is invalid"):
         operation.execute()
     assert _created_names(before) == set()
 
@@ -643,7 +702,7 @@ def real_composite(nexus_dir):
         )
         with pytest.MonkeyPatch.context() as monkeypatch:
             monkeypatch.setitem(app_config._config, "diagnostic_plots", True)
-            composite = _RecordingComposition(runs, config, "db").execute()
+            composite = _WithoutInstrumentSettings(runs, config, "db").execute()
         yield composite
     finally:
         for name in _created_names(before):
@@ -684,6 +743,17 @@ def test_real_composite_overlap_weights_sum_to_one(real_composite):
 
     assert weights.getNumberHistograms() == len(REAL_CD_UM)
     np.testing.assert_allclose(weights.extractY().sum(axis=0), 1.0)
+
+
+@pytest.mark.datarepo
+def test_real_composite_fits_each_runs_beam_peak(real_composite):
+    for segment in real_composite.segments:
+        assert REAL_PEAK["min"] < segment.db_pixel < REAL_PEAK["max"]
+        assert 0 < segment.db_pixel_err < 1
+    pixels = [segment.db_pixel for segment in real_composite.segments]
+    run = mtd[real_composite.workspace].getRun()
+    assert run.getLogData("db_pixel").value == pytest.approx(np.mean(pixels))
+    assert run.getLogData("db_pixel_err").value == pytest.approx(np.std(pixels))
 
 
 @pytest.mark.datarepo
