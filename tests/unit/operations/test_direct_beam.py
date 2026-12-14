@@ -206,7 +206,7 @@ DETECTOR_SIDE = 4
 EVENTS_PER_PIXEL = 100
 PULSES = 10000
 
-#: The per-run steps 2-9, in the order the story fixes.
+#: The per-run algorithms that write the working copy, in the order the story fixes.
 SEGMENT_STEPS = [
     "ExtractDetectorROI",
     "NormaliseByCurrent",
@@ -588,14 +588,22 @@ def test_missing_instrument_settings_algorithm_stops_the_composition(synthetic_r
 def fit_calls(monkeypatch):
     """Replaces `FitBeamPeak` with a recorder returning ``100 + run / 10`` with error ``run / 1000``.
 
-    Each call is recorded as its properties plus the run number and spectrum count of its input.
+    Each call is recorded as its properties plus the run number, spectrum count and last algorithm of
+    its input.
     """
     calls = []
 
     def fit_beam_peak(**properties):
         workspace = mtd[properties["InputWorkspace"]]
         run_number = workspace.getRunNumber()
-        calls.append({**properties, "run": run_number, "spectra": workspace.getNumberHistograms()})
+        calls.append(
+            {
+                **properties,
+                "run": run_number,
+                "spectra": workspace.getNumberHistograms(),
+                "last_step": workspace.getHistory().getAlgorithmHistories()[-1].name(),
+            }
+        )
         return SimpleNamespace(PeakCentre=100.0 + run_number / 10, PeakCentreError=run_number / 1000)
 
     monkeypatch.setattr(api, "FitBeamPeak", fit_beam_peak)
@@ -615,9 +623,11 @@ def test_each_run_is_fitted_with_the_direct_beams_peak_fit_settings(synthetic_ru
         assert [call["run"] for call in fit_calls] == list(CD_ORDER)
         for call in fit_calls:
             assert (call["PeakFunction"], call["BackgroundFunction"]) == expected
-            # The fit sees the working copy, cut to the direct beam's 2 x 2 box.
+            # The fit sees the working copy, cut to the direct beam's 2 x 2 box, in wavelength and
+            # before the Cd correction.
             assert call["spectra"] == 4
             assert f"REF_L_{call['run']}__" in call["InputWorkspace"]
+            assert call["last_step"] == "ConvertTofToWavelength"
         assert [(segment.db_pixel, segment.db_pixel_err) for segment in result.segments] == [
             (100.0 + run / 10, run / 1000) for run in CD_ORDER
         ]

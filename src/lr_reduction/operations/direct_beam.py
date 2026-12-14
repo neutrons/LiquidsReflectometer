@@ -352,12 +352,13 @@ class DirectBeamCompositionOperation(OperationInterface[list[RunData], Reduction
             ApplyEmissionTimeCorrection=emission_time.apply,
             **coefficients,
         )
-        # 8. Cd transmission, in wavelength.
-        api.CdAttenuationCorrection(InputWorkspace=work, FlipAtten=direct_beam.flip_atten, OutputWorkspace=work)
-        # 9. Slit-scan rescale.
-        api.SlitScanCorrection(InputWorkspace=work, OutputWorkspace=work)
-        # 10. The beam-peak centroid.
+        # 8. The beam-peak centroid, before the Cd correction weights each event by the inverse of the
+        #    Cd transmission at its wavelength.
         db_pixel, db_pixel_err = self._fit_beam_peak(run, work, peak_fit)
+        # 9. Cd transmission, in wavelength.
+        api.CdAttenuationCorrection(InputWorkspace=work, FlipAtten=direct_beam.flip_atten, OutputWorkspace=work)
+        # 10. Slit-scan rescale.
+        api.SlitScanCorrection(InputWorkspace=work, OutputWorkspace=work)
         # 11. The detector arm angle.
         logs = SampleLogs(work)
         return {
@@ -377,9 +378,10 @@ class DirectBeamCompositionOperation(OperationInterface[list[RunData], Reduction
         )
 
     def _fit_beam_peak(self, run: RunData, work: MantidWorkspaceName, peak_fit: PeakFitConfig) -> tuple[float, float]:
-        """Step 10: the fitted beam-peak centroid of `work` and its uncertainty, in pixels.
+        """Step 8: the fitted beam-peak centroid of `work` and its uncertainty, in pixels.
 
-        The fit window is the whole box `work` was cut to. The fitted profile is not kept.
+        The fit window is the whole box `work` was cut to, and the profile is that of the trimmed,
+        dead-time-corrected events, before the Cd correction. The fitted profile is not kept.
 
         Raises
         ------
