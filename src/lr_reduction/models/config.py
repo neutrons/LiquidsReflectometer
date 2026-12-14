@@ -176,7 +176,7 @@ class PeakFitConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
     type: Literal["gauss", "supergauss"] = Field("supergauss", description="Peak model")
-    background: Literal["linear", "flat", "none"] = Field("linear", description="Background model under the peak")
+    background: Literal["linear", "constant", "none"] = Field("linear", description="Background model under the peak")
     pad: int = Field(1, ge=0, description="Pixels added on both sides of the peak range for the fit window")
 
 
@@ -462,7 +462,8 @@ class ReductionConfig(BaseModel):
         param_cls = ReflectedRunParameters if isinstance(run, ReflectedRunConfig) else RunParameters
         fields = set(param_cls.model_fields)
         defaults = {k: v for k, v in self.defaults.model_dump(exclude_none=True).items() if k in fields}
-        overrides = run.model_dump(include=fields, exclude_none=True)
+        # exclude_unset: a partial nested override must not fill its unset fields with model defaults.
+        overrides = run.model_dump(include=fields, exclude_unset=True, exclude_none=True)
         return param_cls(**_deep_merge(defaults, overrides))
 
 
