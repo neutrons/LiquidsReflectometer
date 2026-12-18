@@ -6,7 +6,7 @@ from mantid import simpleapi as api
 from mantid.api import IEventWorkspace
 
 from lr_reduction import app_config
-from lr_reduction.exceptions import ConfigError, OperationInputError, SampleLogsError
+from lr_reduction.exceptions import ConfigError, OperationError, OperationInputError, SampleLogsError
 from lr_reduction.models.config import DirectBeamConfig, PeakFitConfig, ReductionConfig, RunParameters
 from lr_reduction.models.results import CompositeDirectBeam, DirectBeamSegment
 from lr_reduction.models.run_data import RunData
@@ -215,6 +215,8 @@ class DirectBeamCompositionOperation(OperationInterface[list[RunData], Reduction
         ------
         NotImplementedError
             A step whose algorithm does not exist yet was reached.
+        OperationError
+            The beam-peak fit of a run failed.
         """
         direct_beam = self.config.direct_beams[self.direct_beam_name]
         params = self.config.effective(direct_beam)
@@ -350,12 +352,13 @@ class DirectBeamCompositionOperation(OperationInterface[list[RunData], Reduction
             ApplyEmissionTimeCorrection=emission_time.apply,
             **coefficients,
         )
-        # 8. Cd transmission, in wavelength.
+        # 8. The beam-peak centroid, before the Cd correction weights each event by the inverse of the
+        #    Cd transmission at its wavelength.
+        db_pixel, db_pixel_err = self._fit_beam_peak(run, work, peak_fit)
+        # 9. Cd transmission, in wavelength.
         api.CdAttenuationCorrection(InputWorkspace=work, FlipAtten=direct_beam.flip_atten, OutputWorkspace=work)
-        # 9. Slit-scan rescale.
+        # 10. Slit-scan rescale.
         api.SlitScanCorrection(InputWorkspace=work, OutputWorkspace=work)
-        # 10. The beam-peak centroid.
-        db_pixel, db_pixel_err = self._fit_beam_peak(work, peak_fit)
         # 11. The detector arm angle.
         logs = SampleLogs(work)
         return {
@@ -374,9 +377,27 @@ class DirectBeamCompositionOperation(OperationInterface[list[RunData], Reduction
             "ApplyInstrumentSettings does not exist yet, so the composite direct beam cannot be built"
         )
 
-    def _fit_beam_peak(self, work: MantidWorkspaceName, peak_fit: PeakFitConfig) -> tuple[float, float]:
-        """Step 10: the fitted beam-peak centroid of `work` and its uncertainty, in pixels."""
-        raise NotImplementedError("FitBeamPeak does not exist yet, so the composite direct beam cannot be built")
+    def _fit_beam_peak(self, run: RunData, work: MantidWorkspaceName, peak_fit: PeakFitConfig) -> tuple[float, float]:
+        """Step 8: the fitted beam-peak centroid of `work` and its uncertainty, in pixels.
+
+        The fit window is the whole box `work` was cut to, and the profile is that of the trimmed,
+        dead-time-corrected events, before the Cd correction. The fitted profile is not kept.
+
+        Raises
+        ------
+        OperationError
+            The fit failed or its result is invalid; the message names the run.
+        """
+        try:
+            fit = api.FitBeamPeak(
+                InputWorkspace=work, PeakFunction=peak_fit.type, BackgroundFunction=peak_fit.background
+            )
+        except RuntimeError as error:
+            raise OperationError(
+                f"Cannot build the composite direct beam {self.direct_beam_name!r}: the beam-peak fit of "
+                f"{_run_label(run)} failed: {error}"
+            ) from error
+        return fit.PeakCentre, fit.PeakCentreError
 
     @staticmethod
     def _write_metadata(composite: MantidWorkspaceName, segments: tuple[DirectBeamSegment, ...]) -> None:
