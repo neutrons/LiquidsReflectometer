@@ -243,27 +243,32 @@ class TestValidateInputs:
         self.assert_rejected(make_workspaces(reflected=logs), "InputWorkspace", "Invalid coordinate mode")
 
 
-# TODO: Real-run expectations against the synthetic direct beam, with the peak 20 pixels above its pixel.
-#       theta_calc and y_motor use the IDF's current geometry (pixel-width 0.7 mm, sample-det-distance 1.362 m);
-#       update them when ApplyInstrumentSettings puts the dated settings.json values in force.
+# Real-run expectations against the synthetic direct beam, with the peak 20 pixels above its pixel. Each run's
+# sample-det-distance, in metres, is the one in force at its start: 1.362 m for the 2022 runs and 1.86 m from
+# 2026-08-06. The test sets it on the loaded run, so the expectations do not depend on which REF_L parameter
+# file Mantid finds; pixel-width is 0.7 mm in all of them.
+# TODO: load the runs with the local REF_L instrument definition once RunLoader puts it in force.
 REAL_RUN_PEAK_OFFSET = 20.0
 
 
 @pytest.mark.parametrize(
-    "run, first_ths, theta_calc, y_motor",
+    "run, sample_det_distance, first_ths, theta_calc, y_motor",
     [
-        (198409, -0.6003825, -0.55568857, 161.96419218),
-        (197912, 0.0001971, 0.044434836, 161.99517863),
-        (234266, 0.00021918816, 0.04446133, 161.99487934),
+        (198409, 1.362, -0.6003825, -0.55568857, 161.96419218),
+        (198389, 1.362, -4.6390557, -4.5954486, 162.03801251),
+        (235880, 1.86, -0.28010786, -0.31445013, 168.18551776),
     ],
     ids=["reflect-down-operating-mode", "jittering-tthd", "coordinates-log"],
 )
-def test_real_reflected_run(nexus_dir, make_workspaces, run, first_ths, theta_calc, y_motor):
-    """Real runs, against a synthetic composite direct beam: their logs, jitter and instrument parameters
-    validate and execute. All are beam mode, so the motor angle is the first ``ths`` sample."""
+def test_real_reflected_run(nexus_dir, make_workspaces, run, sample_det_distance, first_ths, theta_calc, y_motor):
+    """Real reflected runs, against a synthetic composite direct beam: their logs, jitter and instrument
+    parameters validate and execute. All are beam mode, so the motor angle is the first ``ths`` sample."""
     name = mtd.unique_hidden_name()
     reflected = LoadEventNexus(
         Filename=os.path.join(nexus_dir, f"REF_L_{run}.nxs.h5"), MetaDataOnly=True, OutputWorkspace=name
+    )
+    SetInstrumentParameter(
+        Workspace=name, ParameterName="sample-det-distance", ParameterType="Number", Value=str(sample_det_distance)
     )
     try:
         _, direct_beam = make_workspaces()
