@@ -216,14 +216,6 @@ class ResolutionConfig(BaseModel):
     sigma: float = Field(0.8, gt=0)
 
 
-class GeometryOverride(BaseModel):
-    """Instrument-geometry overrides; unset fields default to the IDF value."""
-
-    model_config = ConfigDict(extra="forbid", validate_assignment=True)
-    l1: float | None = Field(None, description="source-to-sample distance, meters")
-    l2: float | None = Field(None, description="sample-to-detector distance, meters")
-
-
 class RunFilter(BaseModel):
     """Time and/or log-value filter applied when loading a source run."""
 
@@ -283,7 +275,6 @@ class ReflectedRunParameters(RunParameters):
     q_binning: QBinning | None = Field(None)
     angle: AngleConfig | None = Field(None)
     resolution: ResolutionConfig | None = Field(None)
-    geometry: GeometryOverride | None = Field(None)
     scale_factor: float | None = Field(None, description="Manual stitch scale override")
     trim: tuple[int, int] | None = Field(None, description="(pre_cut, post_cut) points trimmed from curve ends")
 
@@ -397,6 +388,18 @@ class AssemblyConfig(BaseModel):
         return self
 
 
+class InstrumentSettingsOverride(BaseModel):
+    """Instrument-geometry values to override the ones from Mantid IDF."""
+
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+    source_detector_distance: float | None = Field(None, gt=0)
+    sample_detector_distance: float | None = Field(None, gt=0)
+    pixel_width: float | None = Field(None, gt=0)
+    xi_reference: float | None = Field(None, gt=0)
+    s1_sample_distance: float | None = Field(None, gt=0)
+    wavelength_resolution_function: str | None = Field(None)
+
+
 ##################################
 ### Top level reduction config ###
 ##################################
@@ -412,6 +415,7 @@ class ReductionConfig(BaseModel):
     output: OutputConfig = Field(default_factory=OutputConfig)
     assembly: AssemblyConfig = Field(default_factory=AssemblyConfig)
     corrections: Corrections = Field(default_factory=Corrections)
+    instrument_settings: InstrumentSettingsOverride = Field(default_factory=InstrumentSettingsOverride)
 
     # per-run defaults inherited by every run
     defaults: ReflectedRunParameters = Field(default_factory=ReflectedRunParameters)
